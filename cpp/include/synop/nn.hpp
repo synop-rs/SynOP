@@ -4173,6 +4173,81 @@ static_assert(sizeof(InvariantPointAttention) == sizeof(void*), "8-byte RAII han
     return score;
 }
 
+// ============================================================================
+// 14. Looped Diffusion & Real-Time Chunking (RTC) Stitching
+// ============================================================================
+
+[[nodiscard]] inline Expected<std::vector<float>> rtc_blend_prefix_inpaint(
+    std::span<const float> prev_chunk,
+    std::span<const float> proposed_chunk,
+    size_t horizon,
+    size_t action_dim,
+    size_t committed_prefix_len,
+    size_t delay_steps,
+    float soft_mask_decay = 2.0f
+) {
+    if (horizon == 0 || action_dim == 0) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "rtc_blend_prefix_inpaint requires horizon > 0 and action_dim > 0"
+        );
+    }
+    if (horizon > static_cast<size_t>(-1) / action_dim) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "rtc_blend_prefix_inpaint: horizon * action_dim overflow"
+        );
+    }
+    const size_t total = horizon * action_dim;
+    if (prev_chunk.size() != total || proposed_chunk.size() != total) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "rtc_blend_prefix_inpaint: chunk lengths must equal horizon * action_dim"
+        );
+    }
+    std::vector<float> out(total, 0.0f);
+    const SynopStatus st = synop_rtc_blend_prefix_inpaint(
+        prev_chunk.data(),
+        proposed_chunk.data(),
+        horizon,
+        action_dim,
+        committed_prefix_len,
+        delay_steps,
+        soft_mask_decay,
+        out.data(),
+        out.size()
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<Tensor> latent_cycle_shift_frames(
+    const Tensor& video_latent,
+    size_t shift_offset,
+    bool inverse = false
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_latent_cycle_shift_frames(
+        video_latent.raw_handle(),
+        shift_offset,
+        static_cast<uint8_t>(inverse ? 1u : 0u),
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<Tensor> latent_cycle_unshift_frames(
+    const Tensor& shifted,
+    size_t shift_offset
+) noexcept {
+    return latent_cycle_shift_frames(shifted, shift_offset, true);
+}
+
 } // namespace synop::nn
 
 #endif // SYNOP_NN_HPP_

@@ -106,6 +106,232 @@ public final class RlStructs {
             double[] dStudentLogits
     ) {}
 
+    /** Matches {@code SynopMeanFlowResult} (64 bytes, align 8). */
+    public record MeanFlowResult(
+            double r,
+            double t,
+            double intervalSpan,
+            double adaptiveWeight,
+            double mseLoss,
+            double loss,
+            double effectivePotentialLoss,
+            double oneStepNfeResidual
+    ) {
+        public static MeanFlowResult fromNative(MemorySegment seg) {
+            return new MeanFlowResult(
+                    (double) NativeRl.VH_MF_R.get(seg, 0L),
+                    (double) NativeRl.VH_MF_T.get(seg, 0L),
+                    (double) NativeRl.VH_MF_INTERVAL_SPAN.get(seg, 0L),
+                    (double) NativeRl.VH_MF_ADAPTIVE_WEIGHT.get(seg, 0L),
+                    (double) NativeRl.VH_MF_MSE_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_MF_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_MF_EFFECTIVE_POTENTIAL_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_MF_ONE_STEP_NFE_RESIDUAL.get(seg, 0L));
+        }
+    }
+
+    /** Result from {@code synop_mean_flow_step}. */
+    public record MeanFlowStepOutput(
+            MeanFlowResult result,
+            double[] uTarget,
+            double[] dUPred
+    ) {}
+
+    /** Matches {@code SynopShortcutScfmResult} (48 bytes, align 8). */
+    public record ShortcutScfmResult(
+            double t,
+            double stepSizeD,
+            double scLoss,
+            double fmLoss,
+            double cumulativeLoss,
+            double totalLoss
+    ) {
+        public static ShortcutScfmResult fromNative(MemorySegment seg) {
+            return new ShortcutScfmResult(
+                    (double) NativeRl.VH_SCFM_T.get(seg, 0L),
+                    (double) NativeRl.VH_SCFM_STEP_SIZE_D.get(seg, 0L),
+                    (double) NativeRl.VH_SCFM_SC_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_SCFM_FM_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_SCFM_CUMULATIVE_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_SCFM_TOTAL_LOSS.get(seg, 0L));
+        }
+    }
+
+    /** Result from {@code synop_shortcut_scfm_step}. */
+    public record ShortcutScfmStepOutput(
+            ShortcutScfmResult result,
+            double[] sTarget,
+            double[] dS2d,
+            double[] dSBase
+    ) {}
+
+    /** Matches {@code SynopGrpoGuardConfig} (40 bytes, align 8). */
+    public record GrpoGuardConfig(
+            double targetStd,
+            double varianceEps,
+            double epsLow,
+            double epsHigh,
+            boolean centerLogRatios,
+            boolean alwaysNormalize
+    ) {
+        public static GrpoGuardConfig defaults() {
+            return new GrpoGuardConfig(0.2, 1e-8, 0.2, 0.28, false, false);
+        }
+
+        public MemorySegment toNative(Arena arena) {
+            MemorySegment seg = arena.allocate(NativeRl.GRPO_GUARD_CONFIG_LAYOUT);
+            seg.fill((byte) 0);
+            NativeRl.VH_GG_CFG_TARGET_STD.set(seg, 0L, targetStd);
+            NativeRl.VH_GG_CFG_VARIANCE_EPS.set(seg, 0L, varianceEps);
+            NativeRl.VH_GG_CFG_EPS_LOW.set(seg, 0L, epsLow);
+            NativeRl.VH_GG_CFG_EPS_HIGH.set(seg, 0L, epsHigh);
+            NativeRl.VH_GG_CFG_CENTER_LOG_RATIOS.set(seg, 0L, (byte) (centerLogRatios ? 1 : 0));
+            NativeRl.VH_GG_CFG_ALWAYS_NORMALIZE.set(seg, 0L, (byte) (alwaysNormalize ? 1 : 0));
+            return seg;
+        }
+    }
+
+    /** Matches {@code SynopGrpoGuardResult} (32 bytes, align 8). */
+    public record GrpoGuardResult(
+            double rawMean,
+            double rawStd,
+            double normalizationScale,
+            double clipFraction
+    ) {
+        public static GrpoGuardResult fromNative(MemorySegment seg) {
+            return new GrpoGuardResult(
+                    (double) NativeRl.VH_GG_RAW_MEAN.get(seg, 0L),
+                    (double) NativeRl.VH_GG_RAW_STD.get(seg, 0L),
+                    (double) NativeRl.VH_GG_NORMALIZATION_SCALE.get(seg, 0L),
+                    (double) NativeRl.VH_GG_CLIP_FRACTION.get(seg, 0L));
+        }
+    }
+
+    /** Result from {@code synop_grpo_guard_regulated_ratio}. */
+    public record GrpoGuardOutput(
+            GrpoGuardResult result,
+            double[] normalizedLogRatios,
+            double[] unclippedRatios,
+            double[] regulatedRatios
+    ) {}
+
+    /** Matches {@code SynopReinFlowConfig} (56 bytes, align 8). */
+    public record ReinFlowConfig(
+            double clipLow,
+            double clipHigh,
+            double entropyCoef,
+            double klBeta,
+            double minLogSigma,
+            double maxLogSigma,
+            KlEstimator klKind,
+            boolean useDrGrpo
+    ) {
+        public static ReinFlowConfig defaults() {
+            return new ReinFlowConfig(0.2, 0.2, 0.01, 0.02, -10.0, 2.0, KlEstimator.K3, false);
+        }
+
+        public MemorySegment toNative(Arena arena) {
+            MemorySegment seg = arena.allocate(NativeRl.REINFLOW_CONFIG_LAYOUT);
+            seg.fill((byte) 0);
+            NativeRl.VH_RF_CFG_CLIP_LOW.set(seg, 0L, clipLow);
+            NativeRl.VH_RF_CFG_CLIP_HIGH.set(seg, 0L, clipHigh);
+            NativeRl.VH_RF_CFG_ENTROPY_COEF.set(seg, 0L, entropyCoef);
+            NativeRl.VH_RF_CFG_KL_BETA.set(seg, 0L, klBeta);
+            NativeRl.VH_RF_CFG_MIN_LOG_SIGMA.set(seg, 0L, minLogSigma);
+            NativeRl.VH_RF_CFG_MAX_LOG_SIGMA.set(seg, 0L, maxLogSigma);
+            NativeRl.VH_RF_CFG_KL_KIND.set(
+                    seg, 0L, klKind == null ? KlEstimator.K3.code() : klKind.code());
+            NativeRl.VH_RF_CFG_USE_DR_GRPO.set(seg, 0L, (byte) (useDrGrpo ? 1 : 0));
+            return seg;
+        }
+    }
+
+    /** Matches {@code SynopReinFlowResult} (64 bytes, align 8). */
+    public record ReinFlowResult(
+            double totalLogProb,
+            double importanceRatio,
+            double policyLoss,
+            double entropy,
+            double klLoss,
+            double approxKl,
+            double totalLoss,
+            boolean clipped
+    ) {
+        public static ReinFlowResult fromNative(MemorySegment seg) {
+            return new ReinFlowResult(
+                    (double) NativeRl.VH_RF_TOTAL_LOG_PROB.get(seg, 0L),
+                    (double) NativeRl.VH_RF_IMPORTANCE_RATIO.get(seg, 0L),
+                    (double) NativeRl.VH_RF_POLICY_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_RF_ENTROPY.get(seg, 0L),
+                    (double) NativeRl.VH_RF_KL_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_RF_APPROX_KL.get(seg, 0L),
+                    (double) NativeRl.VH_RF_TOTAL_LOSS.get(seg, 0L),
+                    ((byte) NativeRl.VH_RF_CLIPPED.get(seg, 0L)) != 0);
+        }
+    }
+
+    /** Result from {@code synop_reinflow_step_loss}. */
+    public record ReinFlowStepOutput(
+            ReinFlowResult result,
+            double[] perStepLogProbs,
+            double[] dMuFlat,
+            double[] dLogSigmaFlat
+    ) {}
+
+    /** Matches {@code SynopFqlConfig} (40 bytes, align 8). */
+    public record FqlConfig(
+            double gamma,
+            double alphaDistill,
+            double bcWeight,
+            double criticWeight,
+            double actorWeight
+    ) {
+        public static FqlConfig defaults() {
+            return new FqlConfig(0.99, 10.0, 1.0, 1.0, 1.0);
+        }
+
+        public MemorySegment toNative(Arena arena) {
+            MemorySegment seg = arena.allocate(NativeRl.FQL_CONFIG_LAYOUT);
+            NativeRl.VH_FQL_CFG_GAMMA.set(seg, 0L, gamma);
+            NativeRl.VH_FQL_CFG_ALPHA_DISTILL.set(seg, 0L, alphaDistill);
+            NativeRl.VH_FQL_CFG_BC_WEIGHT.set(seg, 0L, bcWeight);
+            NativeRl.VH_FQL_CFG_CRITIC_WEIGHT.set(seg, 0L, criticWeight);
+            NativeRl.VH_FQL_CFG_ACTOR_WEIGHT.set(seg, 0L, actorWeight);
+            return seg;
+        }
+    }
+
+    /** Matches {@code SynopFqlResult} (64 bytes, align 8). */
+    public record FqlResult(
+            double bcLoss,
+            double tdTarget,
+            double tdError,
+            double criticLoss,
+            double distillMse,
+            double actorLoss,
+            double totalLoss,
+            double dQPred
+    ) {
+        public static FqlResult fromNative(MemorySegment seg) {
+            return new FqlResult(
+                    (double) NativeRl.VH_FQL_BC_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_FQL_TD_TARGET.get(seg, 0L),
+                    (double) NativeRl.VH_FQL_TD_ERROR.get(seg, 0L),
+                    (double) NativeRl.VH_FQL_CRITIC_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_FQL_DISTILL_MSE.get(seg, 0L),
+                    (double) NativeRl.VH_FQL_ACTOR_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_FQL_TOTAL_LOSS.get(seg, 0L),
+                    (double) NativeRl.VH_FQL_D_Q_PRED.get(seg, 0L));
+        }
+    }
+
+    /** Result from {@code synop_fql_step}. */
+    public record FqlStepOutput(
+            FqlResult result,
+            double[] dVPred,
+            double[] dA1Step
+    ) {}
+
     public record PreferenceLossSummary(
             double loss,
             double chosenRewardMean,

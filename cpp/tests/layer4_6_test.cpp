@@ -1191,6 +1191,205 @@ static void test_recurrent_kv_and_depth_distillation() {
     std::printf("[PASS] synop::serve RecurrentKvCacheMode + synop::rl Elastic Depth Distillation (56B POD)\n");
 }
 
+static void test_multimodal_physical_ai_training_primitives() {
+    namespace rl = synop::rl;
+
+    // 1. MeanFlow average-velocity distillation + finite-difference gradient check
+    {
+        SynopMeanFlowResult raw_mf{};
+        REQUIRE(
+            synop_mean_flow_step(
+                nullptr, nullptr, nullptr, 4, 0.2, 0.8, 1.0, 1e-3, 0u, 0.0, nullptr, nullptr, &raw_mf
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        const std::array<double, 4> u_pred = {0.6, -0.4, 1.1, 0.2};
+        const std::array<double, 4> v_t = {1.0, -0.1, 0.8, 0.5};
+        const std::array<double, 4> jvp = {0.2, 0.3, -0.5, 0.1};
+        auto bad_mf = rl::mean_flow_step(u_pred, v_t, jvp, 0.9, 0.2, 1.0, 1e-3);
+        REQUIRE(!bad_mf.has_value() && bad_mf.error().code == SYNOP_ERR_INVALID_ARG);
+
+        auto mf = rl::mean_flow_step(u_pred, v_t, jvp, 0.25, 0.75, 1.0, 1e-2, 0.5);
+        REQUIRE(mf.has_value());
+        REQUIRE_NEAR(mf.value().summary.interval_span, 0.5, 1e-12);
+        REQUIRE(mf.value().summary.loss > 0.0 && mf.value().summary.adaptive_weight > 0.0);
+        constexpr double eps = 1e-6;
+        for (size_t k = 0; k < 4; ++k) {
+            auto up_p = u_pred;
+            auto up_m = u_pred;
+            up_p[k] += eps;
+            up_m[k] -= eps;
+            auto rp = rl::mean_flow_step(up_p, v_t, jvp, 0.25, 0.75, 1.0, 1e-2, 0.5);
+            auto rm = rl::mean_flow_step(up_m, v_t, jvp, 0.25, 0.75, 1.0, 1e-2, 0.5);
+            REQUIRE(rp.has_value() && rm.has_value());
+            const double fd =
+                (rp.value().summary.effective_potential_loss -
+                 rm.value().summary.effective_potential_loss) /
+                (2.0 * eps);
+            REQUIRE_NEAR(mf.value().d_u_pred[k], fd, 1e-7);
+        }
+    }
+
+    // 2. Shortcut / SCFM velocity distillation + finite-difference gradient check
+    {
+        SynopShortcutScfmResult raw_sc{};
+        REQUIRE(
+            synop_shortcut_scfm_step(
+                nullptr, nullptr, nullptr, 3, 0.25, 0.25, nullptr, nullptr, nullptr,
+                1.0, 0.25, 0.1, nullptr, nullptr, nullptr, &raw_sc
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        const std::array<double, 3> s_2d = {0.7, -0.3, 0.5};
+        const std::array<double, 3> s_1 = {0.4, -0.2, 0.6};
+        const std::array<double, 3> s_2 = {0.8, -0.6, 0.2};
+        const std::array<double, 3> s_base = {0.5, -0.1, 0.9};
+        const std::array<double, 3> v_true = {0.3, 0.2, 0.4};
+        const std::array<double, 3> s_cum = {0.65, -0.35, 0.45};
+
+        auto sc = rl::shortcut_scfm_step(
+            s_2d, s_1, s_2, 0.25, 0.25, 1.0, 0.25, 0.1, s_base, v_true, s_cum
+        );
+        REQUIRE(sc.has_value() && sc.value().d_s_base.has_value());
+        for (size_t i = 0; i < 3; ++i) {
+            REQUIRE_NEAR(sc.value().s_target[i], 0.5 * (s_1[i] + s_2[i]), 1e-12);
+        }
+        constexpr double eps = 1e-6;
+        for (size_t k = 0; k < 3; ++k) {
+            auto p = s_2d;
+            auto m = s_2d;
+            p[k] += eps;
+            m[k] -= eps;
+            auto rp = rl::shortcut_scfm_step(p, s_1, s_2, 0.25, 0.25, 1.0, 0.25, 0.1, s_base, v_true, s_cum);
+            auto rm = rl::shortcut_scfm_step(m, s_1, s_2, 0.25, 0.25, 1.0, 0.25, 0.1, s_base, v_true, s_cum);
+            REQUIRE(rp.has_value() && rm.has_value());
+            const double fd = (rp.value().summary.total_loss - rm.value().summary.total_loss) / (2.0 * eps);
+            REQUIRE_NEAR(sc.value().d_s_2d[k], fd, 1e-7);
+        }
+    }
+
+    // 3. GRPO-Guard variance-normalized regulated ratios
+    {
+        SynopGrpoGuardResult raw_gg{};
+        REQUIRE(
+            synop_grpo_guard_regulated_ratio(
+                nullptr, 4, nullptr, nullptr, nullptr, nullptr, &raw_gg
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        const std::array<double, 4> noisy = {-2.0, -0.5, 0.5, 2.0};
+        auto gg = rl::grpo_guard_regulated_ratio(noisy);
+        REQUIRE(gg.has_value());
+        REQUIRE(gg.value().summary.normalization_scale > 1.0);
+        REQUIRE(gg.value().regulated_ratios.size() == 4);
+        for (double r : gg.value().regulated_ratios) {
+            REQUIRE(r >= 0.8 - 1e-12 && r <= 1.28 + 1e-12);
+        }
+    }
+
+    // 4. Negative WER reward
+    {
+        double dummy_rew = 0.0;
+        const std::array<const char*, 2> ref_w = {"the", "cat"};
+        const std::array<const char*, 2> hyp_exact = {"the", "cat"};
+        const std::array<const char*, 2> hyp_sub = {"the", "dog"};
+        REQUIRE(
+            synop_negative_wer_reward(ref_w.data(), 2, hyp_exact.data(), 2, nullptr) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_negative_wer_reward(nullptr, 2, hyp_exact.data(), 2, &dummy_rew) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        auto r_exact = rl::negative_wer_reward(ref_w, hyp_exact);
+        auto r_sub = rl::negative_wer_reward(ref_w, hyp_sub);
+        auto r_empty = rl::negative_wer_reward({}, {});
+        REQUIRE(r_exact.has_value() && r_sub.has_value() && r_empty.has_value());
+        REQUIRE_NEAR(r_exact.value(), 0.0, 1e-12);
+        REQUIRE_NEAR(r_sub.value(), -0.5, 1e-12);
+        REQUIRE_NEAR(r_empty.value(), 0.0, 1e-12);
+    }
+
+    // 5. ReinFlow SDE trajectory surrogate loss + central FD check on d_mu & d_log_sigma
+    {
+        SynopReinFlowResult raw_rf{};
+        REQUIRE(
+            synop_reinflow_step_loss(
+                nullptr, nullptr, nullptr, 2, 2, -2.0, 1.0, 0u, 0.0, nullptr,
+                nullptr, nullptr, nullptr, &raw_rf
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        const std::array<double, 4> mu = {0.1, -0.2, 0.3, 0.4};
+        const std::array<double, 4> ls = {-0.5, -0.3, -0.4, -0.2};
+        const std::array<double, 4> act = {0.2, -0.1, 0.25, 0.55};
+        auto cfg = rl::default_reinflow_config();
+        cfg.entropy_coef = 0.05;
+        cfg.kl_beta = 0.1;
+
+        auto rf = rl::reinflow_step_loss(mu, ls, act, 2, 2, -2.1, 0.8, -2.3, cfg);
+        REQUIRE(rf.has_value());
+        REQUIRE(rf.value().per_step_log_probs.size() == 2);
+        REQUIRE_NEAR(
+            rf.value().per_step_log_probs[0] + rf.value().per_step_log_probs[1],
+            rf.value().summary.total_log_prob,
+            1e-12
+        );
+
+        constexpr double eps = 1e-6;
+        for (size_t idx = 0; idx < 4; ++idx) {
+            auto mp = mu;
+            auto mm = mu;
+            mp[idx] += eps;
+            mm[idx] -= eps;
+            auto rp = rl::reinflow_step_loss(mp, ls, act, 2, 2, -2.1, 0.8, -2.3, cfg);
+            auto rm = rl::reinflow_step_loss(mm, ls, act, 2, 2, -2.1, 0.8, -2.3, cfg);
+            REQUIRE(rp.has_value() && rm.has_value());
+            const double fd_mu = (rp.value().summary.total_loss - rm.value().summary.total_loss) / (2.0 * eps);
+            REQUIRE_NEAR(rf.value().d_mu_flat[idx], fd_mu, 1e-6);
+
+            auto lp = ls;
+            auto lm = ls;
+            lp[idx] += eps;
+            lm[idx] -= eps;
+            auto rlp = rl::reinflow_step_loss(mu, lp, act, 2, 2, -2.1, 0.8, -2.3, cfg);
+            auto rlm = rl::reinflow_step_loss(mu, lm, act, 2, 2, -2.1, 0.8, -2.3, cfg);
+            REQUIRE(rlp.has_value() && rlm.has_value());
+            const double fd_ls = (rlp.value().summary.total_loss - rlm.value().summary.total_loss) / (2.0 * eps);
+            REQUIRE_NEAR(rf.value().d_log_sigma_flat[idx], fd_ls, 1e-6);
+        }
+    }
+
+    // 6. Flow Q-Learning (FQL) 3-term step
+    {
+        SynopFqlResult raw_fql{};
+        REQUIRE(
+            synop_fql_step(
+                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 3,
+                1.5, 1.0, 0u, 2.0, 1.8, nullptr, nullptr, nullptr, &raw_fql
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        const std::array<double, 3> v_pred = {0.6, -0.2, 0.9};
+        const std::array<double, 3> a0 = {0.1, 0.2, -0.3};
+        const std::array<double, 3> a1 = {0.8, -0.1, 0.5};
+        const std::array<double, 3> a_1step = {0.5, 0.0, 0.4};
+        const std::array<double, 3> a_flow_sg = {0.7, -0.1, 0.45};
+        const std::array<double, 3> d_q_da = {0.3, -0.4, 0.2};
+        SynopFqlConfig fcfg{0.99, 4.0, 1.0, 0.5, 1.2};
+
+        auto fql = rl::fql_step(
+            v_pred, a0, a1, a_1step, a_flow_sg, d_q_da, 1.5, 1.0, false, 2.0, 1.8, fcfg
+        );
+        REQUIRE(fql.has_value());
+        REQUIRE_NEAR(fql.value().summary.td_target, 1.0 + 0.99 * 2.0, 1e-12);
+        for (size_t i = 0; i < 3; ++i) {
+            const double expected_da =
+                1.2 * (-d_q_da[i] + 4.0 * (2.0 / 3.0) * (a_1step[i] - a_flow_sg[i]));
+            REQUIRE_NEAR(fql.value().d_a_1step[i], expected_da, 1e-12);
+        }
+    }
+
+    std::printf(
+        "[PASS] synop::rl Multimodal & Physical AI (MeanFlow, Shortcut/SCFM, GRPO-Guard, Neg-WER, ReinFlow, FQL)\n"
+    );
+}
+
 int main() {
     test_model();
     test_serve();
@@ -1199,6 +1398,7 @@ int main() {
     test_rl_trainers_all_14_promoted();
     test_serve_calibrated_decision_and_rl_masked_surrogates();
     test_recurrent_kv_and_depth_distillation();
+    test_multimodal_physical_ai_training_primitives();
     std::printf("ALL STAGE 4 LAYER 4-6 TESTS PASSED (17/17 CRATES + 20/20 LIVE RL TRAINERS)!\n");
     return 0;
 }

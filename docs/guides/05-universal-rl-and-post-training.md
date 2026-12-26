@@ -1,14 +1,21 @@
 # 05 — Universal RL & Post-Training (`synop-framework::rl`)
 
 :::tldr
-- **Goal** | Run all 24 live post-training, RLVR, agentic, multi-agent, robotics, calibrated-decision (RLCD), elastic-depth & score distillation, diffusion/video/audio, and control trainers on one Rust numeric core across 7 host languages.
+- **Goal** | Run all **31 live post-training & RL trainers** (**15 RL** + **11 Distill/Direct-Reward** + **4 Offline Alignment** + **1 Supervised SFT**) across RLVR, Cascade RL, agentic, multi-agent, robotics (`ReinFlow`, `FQL`), calibrated decisions (RLCD), elastic-depth/flow/ASR/world distillation (`MeanFlow`, `Shortcut/SCFM`, `OfflineStreamingConsistency`, `CausVid`), diffusion/video/audio, and control on one Rust numeric core across 7 host languages.
 - **Order** | Implement SPI callbacks -> Sample rollouts & score rewards -> Compute advantages & KL guard -> Apply `VerifiedGrads` update & sync weights.
-- **Guarantee** | `LogProbF32` boundary checks, `[-20, 20]` log-ratio clamping, `NumericFirewall`, exact zero gradients on masked tokens, and compile-time `VerifiedGrads` witnesses across every trainer.
+- **Guarantee** | Strict module separation (`rl::` vs `distill::` vs `alignment::` vs `supervised::`), `LogProbF32` boundary checks, `[-20, 20]` log-ratio clamping, `NumericFirewall`, exact zero gradients on masked tokens, and compile-time `VerifiedGrads` witnesses across every trainer.
 :::
 
-## 1. Unified RL Architecture
+## 1. Unified RL & Post-Training Architecture (Strict 4-Module Taxonomy)
 
-Layer 6 (`synop-framework`) separates pure RL (`rl::trainers`, 12 trainers) from peer supervised (`supervised`), offline preference (`alignment`), and distillation (`distill`) modules (12 trainers, 24 live trainers total) and decouples numerical kernels from model runtimes and simulators through a narrow Service Provider Interface (`crates/synop-framework/src/rl/spi.rs`). Trainers own advantage normalization, loss math, `NumericFirewall`, and `CallbackChain`; host code in Rust, Python, TypeScript, C++20/UE5, C#/Unity, Java 23, or Go supplies rollouts, rewards, policy forward/backward, and weight sync.
+Layer 6 (`synop-framework`) enforces a strict four-module boundary across its **31 live trainers** so pure reinforcement learning is never conflated with supervised fine-tuning, offline preference alignment, or distillation:
+
+- **`rl::trainers` (15 Pure RL Trainers)**: Online/offline policy-gradient, value-based, and cascaded RL (`GrpoTrainer`, `AgenticGrpoTrainer`, `PpoTrainer`, `CascadeRlOrchestrator`, `FlowGrpoTrainer` [+ `GrpoGuardConfig`], `VideoGrpoTrainer`, `AudioLmGrpoTrainer` [+ `negative_wer_reward`], `EnvPpoTrainer`, `SacTrainer`, `DqnTrainer`, `MappoTrainer`, `RoboticsChunkPpoTrainer`, `ReinFlowTrainer`, `FlowQlearningTrainer`, `DreamerTrainer`).
+- **`distill::` (11 Non-RL Distillation & Direct-Reward Trainers)**: On-policy, depth, score, flow-map, streaming-ASR, and causal-world distillation plus direct differentiable reward backprop (`OpdTrainer`, `DepthDistillationTrainer`, `DmdTrainer`, `ScmTrainer`, `MeanFlowTrainer`, `ShortcutScfmTrainer`, `AudioLmOpdTrainer`, `OfflineStreamingConsistencyTrainer`, `SelfForcingVideoTrainer`, `CausVidWorldDistillTrainer`, `ReflTrainer`).
+- **`alignment::` (4 Offline Preference & Reward Modeling Trainers)**: Static preference optimization without online rollout loops (`DpoTrainer` [Sigmoid/IPO/cDPO/SimPO/KTO/ORPO], `RewardTrainer`, `DiffusionDpoTrainer`, `AudioLmDpoTrainer`).
+- **`supervised::` (1 Supervised Fine-Tuning Trainer)**: Completion-masked cross-entropy (`SftTrainer`).
+
+All trainers decouple numerical kernels from model runtimes and simulators through a narrow Service Provider Interface (`crates/synop-framework/src/rl/spi.rs`). Trainers own advantage normalization, loss math, `NumericFirewall`, and `CallbackChain`; host code in Rust, Python, TypeScript, C++20/UE5, C#/Unity, Java 23, or Go supplies rollouts, rewards, policy forward/backward, and weight sync.
 
 ```mermaid
 flowchart TD
@@ -40,20 +47,20 @@ flowchart TD
 ```
 
 :::cards
-@card [RLVR] Reasoning & Policy Gradients
-`GrpoTrainer` (GRPO, Dr.GRPO, DAPO, RLOO), `PpoTrainer` (GAE actor-critic), `SftTrainer`, and `RewardTrainer`. Pick `GrpoTrainer` for verifiable math/code/tool rewards without a critic network.
+@card [RLVR] Reasoning, Policy Gradients & Cascade RL (`rl::`)
+`GrpoTrainer` (GRPO, Dr.GRPO, DAPO, RLOO), `AgenticGrpoTrainer`, `PpoTrainer`, `CascadeRlOrchestrator` (Stage 1 offline `alignment::` MPO/DPO -> Stage 2 online `rl::` GRPO under unified `CascadeKlHandoff`), `SftTrainer` (`supervised::`), and `RewardTrainer` (`alignment::`).
 
-@card [OFFLINE] Preference Optimization
-`DpoTrainer` drives 6 objectives: `Sigmoid` DPO, `Ipo`, `Cdpo`, `SimPo`, `Kto` (unpaired), and `Orpo`. Pick `SimPO` or `ORPO` when GPU memory cannot hold a frozen reference model.
+@card [OFFLINE] Preference Optimization (`alignment::`)
+`DpoTrainer` drives 6 objectives (`Sigmoid` DPO, `Ipo`, `Cdpo`, `SimPo`, `Kto`, `Orpo`) alongside `DiffusionDpoTrainer` and `AudioLmDpoTrainer`. Pick `SimPO` or `ORPO` when GPU memory cannot hold a frozen reference model.
 
-@card [DISTILL] On-Policy, Elastic-Depth & Score Distillation (Non-RL)
-`OpdTrainer` (OPD / GKD / hybrid OPD+RLVR), `DepthDistillationTrainer` (model-agnostic elastic depth distillation across `Ladder` / `TopTeacher` schedules), `DmdTrainer` (DMD / DMD2), and `ScmTrainer` (`sCM` / TrigFlow). Eliminates exposure bias, lifts shallow-loop `loop_draft` acceptance, and compresses 50-step generators into 1–4 steps.
+@card [DISTILL] Flow-Map, Depth, ASR, World & Score Distillation (`distill::`)
+`OpdTrainer`, `DepthDistillationTrainer` (`Ladder`/`TopTeacher`), `DmdTrainer` (DMD2), `ScmTrainer` (`sCM`/TrigFlow), `MeanFlowTrainer` (1-NFE average velocity JVP), `ShortcutScfmTrainer` (2-step self-consistency), `OfflineStreamingConsistencyTrainer` (offline -> 160 ms streaming ASR), `SelfForcingVideoTrainer`, `CausVidWorldDistillTrainer` (causal action-guided world distillation), `AudioLmOpdTrainer`, and `ReflTrainer`.
 
-@card [MULTIMODAL] Diffusion, Video & Audio-LM
-`FlowGrpoTrainer`, `DiffusionDpoTrainer`, `ReflTrainer`, `VideoGrpoTrainer`, `SelfForcingVideoTrainer`, `AudioLmGrpoTrainer`, `AudioLmDpoTrainer`, and `AudioLmOpdTrainer`. Supports 5D `[B, T, C, H, W]` latents, KV-cached causal chunks, and hierarchical RVQ codebooks.
+@card [MULTIMODAL RL] Diffusion, Video & Speech (`rl::`)
+`FlowGrpoTrainer` (with `GrpoGuardConfig` per-timestep log-ratio variance normalization), `VideoGrpoTrainer` (temporal smoothness + flicker penalties), and `AudioLmGrpoTrainer` (hierarchical RVQ codebooks + exact Levenshtein `negative_wer_reward`).
 
-@card [CONTROL] Robotics & World Models
-`EnvPpoTrainer` (`SyncVecEnv`), `SacTrainer` (twin-Q + auto-$\alpha$), `DqnTrainer` (Double-DQN + Huber), and `DreamerTrainer` (RSSM latent imagination with `symlog`/`symexp` value heads).
+@card [PHYSICAL AI] Robotics Flow RL & World Control (`rl::`)
+`RoboticsChunkPpoTrainer` (`ActionSafetyBounds` + Dyna WAM), `ReinFlowTrainer` (learnable Gaussian SDE exploration on flow policies), `FlowQlearningTrainer` (FQL: 1-step distilled actor + Q-critic with zero ODE BPTT), `MappoTrainer`, `EnvPpoTrainer`, `SacTrainer`, `DqnTrainer`, and `DreamerTrainer`.
 :::
 
 ## 2. RLVR Post-Training Step Order
@@ -153,6 +160,18 @@ In multi-turn tool use and agentic trajectories, tokens produced by external too
 ### Elastic Depth Distillation (`synop-framework::distill::depth_distillation` — Non-RL)
 
 Strictly organized under `distill::` (non-RL), `DepthDistillationTrainer` aligns shallower recurrent loops $k \in \{1, \dots, K_{\max}-1\}$ with deeper loops using either `DepthDistillationMode::Ladder` ($k \leftarrow k + 1$, default) or `DepthDistillationMode::TopTeacher` ($k \leftarrow K_{\max}$) generated by `depth_ladder_schedule(max_loops, mode)`. `depth_distillation_step` evaluates Hinton $T^2$-scaled `OpdDivergenceKind` losses (`ForwardKl`, `ReverseKl`, `GeneralizedJsd`, `SkewKl`), optional unscaled ground-truth CE (`ce_weight`), and optional frozen anchor Forward-KL (`anchor_kl_weight`, default `0.05`) with exact analytical `f64` gradients (`d_student_logits`), while reporting the exact theoretical 1-token `loop_draft` self-speculative acceptance probability $\sum_v \min(p_T(v), p_S(v))$. See [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md) for equations and 7-language bindings.
+
+### 6-Domain Multimodal & Physical AI Post-Training Extensions (`distill::` & `rl::`)
+
+Seven additional live trainers extend Layer 6 across flow distillation, streaming ASR, causal world models, cascaded alignment->RL, and continuous-action robotics while preserving strict `distill::` vs `rl::` separation:
+
+- **`distill::MeanFlowTrainer` & `distill::ShortcutScfmTrainer`**: Few-step / 1-NFE flow-map velocity distillation (`mean_flow_step` via JVP average-velocity identity with adaptive weighting $1 / (\|\Delta\|^2 + c)^p$; `shortcut_scfm_step` enforcing $s_\theta(x_t, t, 2d) = \frac{1}{2}(s_1 + s_2)$ with optional base flow-matching and cumulative trajectory anchors).
+- **`distill::OfflineStreamingConsistencyTrainer` & `distill::CausVidWorldDistillTrainer`**: `OfflineStreamingConsistencyTrainer` distills full-context offline acoustic encoders into low-latency causal streaming ASR chunks (`streaming_chunk_ms = 160.0`, `temperature = 2.0`, `ForwardKl`); `CausVidWorldDistillTrainer` combines score matching, normalized DMD, and `ActionGuidanceScores` to convert bidirectional video DiTs into causal interactive world models.
+- **`rl::CascadeRlOrchestrator`**: Executes Stage 1 offline preference alignment (`alignment::` MPO/DPO) followed by Stage 2 online RL (`rl::` GRPO) under a shared `CascadeKlHandoff` KL budget (`total_kl_budget = 1.0`, `offline_kl_budget_fraction = 0.4`, `CascadeTransitionPolicy`).
+- **`rl::GrpoGuardConfig` & `rl::negative_wer_reward`**: `grpo_guard_regulated_ratio` normalizes cross-group log-ratio variance per diffusion timestep (`target_std = 0.2`) before asymmetric clipping (`eps_low = 0.2`, `eps_high = 0.28`) to prevent reward hacking in `FlowGrpoTrainer`; `negative_wer_reward` computes exact Levenshtein $-\text{WER} \in (-\infty, 0.0]$ for `AudioLmGrpoTrainer`.
+- **`rl::ReinFlowTrainer` & `rl::FlowQlearningTrainer` (FQL)**: `ReinFlowTrainer` (`reinflow_step_loss`) injects learnable bounded Gaussian SDE exploration into flow policies with exact `(d_mu, d_log_sigma)` policy-gradient updates; `FlowQlearningTrainer` (`fql_step`) pairs multi-step Flow BC, Bellman TD critic updates, and a 1-step distilled actor (`alpha_distill = 10.0`) with **zero ODE backpropagation-through-time**.
+
+For complete derivations, architecture diagrams, and 7-language call signatures, see [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](../concepts/multimodal-looped-diffusion-and-physical-ai.md).
 
 ## 4. Runnable Examples (All 7 Languages)
 
@@ -328,35 +347,42 @@ _, _ = dLogits, res
 
 ## 5. Deep Reference
 
-:::details Complete 24 Live Post-Training & RL Trainers Matrix (9 Modality Families)
-Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_sync_every`, `seed`) or a dedicated validated config struct and emits `TrainEvent::StepEnd` to `CallbackChain`. Pure RL trainers live under `synop_framework::rl::trainers`; peer SFT, alignment, and distillation trainers live strictly under `supervised`, `alignment`, and `distill`.
+:::details Complete 31 Live Post-Training & RL Trainers Matrix (15 RL · 11 Distill · 4 Alignment · 1 Supervised)
+Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_sync_every`, `seed`) or a dedicated validated config struct and emits `TrainEvent::StepEnd` to `CallbackChain`. Pure RL trainers live under `synop_framework::rl::trainers` (15); peer distillation/direct-reward (11), offline alignment (4), and supervised SFT (1) trainers live strictly under `distill`, `alignment`, and `supervised`.
 
-| # | Family | Trainer | Config Struct | Key Defaults & Modes | Metric Prefix |
+| # | Module / Family | Trainer | Config Struct | Key Defaults & Modes | Metric Prefix |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| 1 | LLM / RLVR | `GrpoTrainer` | `GrpoConfig` | `group_size=4`, `ppo_epochs=1`, `clip_low=0.2`, `clip_high=0.2`, `kl_beta=0.04`, `kl_estimator=K3`, `StandardGrpo`/`DrGrpo`/`Rloo` | `grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
-| 2 | LLM / Agentic RLVR | `AgenticGrpoTrainer` | `AgenticGrpoConfig` | `<tool_response>` masking, `SurrogateObjective::{PpoClip,Cispo,Gspo}`, DAPO `drop_zero_std_groups=true`, `clip_high=0.28`, `turn_gamma=0.99`, `max_policy_lag` | `agentic_grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
-| 3 | LLM / RLVR | `PpoTrainer` | `PpoConfig` | `GaeEstimator`: `ppo_epochs=2`, `gamma=1.0`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01`, `kl_coef=0.05` | `ppo/*` (`loss`, `policy_loss`, `value_loss`, `approx_kl`) |
-| 4 | Alignment | `DpoTrainer` | `DpoConfig` | `beta=0.1`, `length_normalize=false`; 6 variants: `Sigmoid`, `Ipo`, `Cdpo`, `SimPo`, `Kto` (`step_kto`), `Orpo` | `dpo/*`, `orpo/*`, `kto/*` (`loss`, `margin`, `accuracy`) |
-| 5 | Supervised | `SftTrainer` | `SftConfig` | `completion_only=true` (`sft_masked_ce_loss`, `loss_mask=false` zeroes prompt grads) | `sft/*` (`loss`, `perplexity`) |
-| 6 | Alignment | `RewardTrainer` | `RewardConfig` | `margin=0.0`, Bradley-Terry $-\log\sigma(r(y^+) - r(y^-) - m)$ | `rm/*` (`loss`, `accuracy`, `margin`) |
-| 7 | Distillation | `OpdTrainer` | `OpdConfig` | `group_size=2`, `distill_weight=1.0`, `rl_weight=0.0`, `clip_range=0.2`; `ReverseKl`, `ForwardKl`, `GeneralizedJsd{beta}`, `SkewKl{alpha}` | `opd/*` (`loss`, `distill_loss`, `mean_log_ratio`) |
-| 8 | Distillation | `DmdTrainer` | `DmdConfig` | `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `normalize_dmd_grad=true`, `gan_weight=0.0`, `regression_anchor_weight=0.0` | `dmd/*` (`loss`, `fake_score_loss`, `gan_loss`) |
-| 9 | Distillation | `ScmTrainer` | `ScmConfig` | TrigFlow $x_t = \cos(\frac{\pi}{2}t)x_0 + \sin(\frac{\pi}{2}t)\epsilon$, Pseudo-Huber `huber_c=0.05`, `tangent_warmup_steps=10` | `scm/*` (`loss`, `warmup_scale`) |
-| 10 | Diffusion / Flow | `FlowGrpoTrainer` | `FlowGrpoConfig` | 5D `[B,T,C,H,W]` SDE log-probs (`ddpo_flow_grpo_loss`): `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `video_early_step_boost=1.0` | `flow_grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
-| 11 | Diffusion / Alignment | `DiffusionDpoTrainer` | `DiffusionDpoConfig` | Denoising error margin vs. ref; `beta=100.0` (`500..5000` pixel/latent MSE; `1..10` velocity targets) | `diffusion_dpo/*` (`loss`, `margin`, `accuracy`) |
-| 12 | Diffusion / Distill | `ReflTrainer` | `ReflConfig` | Direct $-\text{reward\_scale}\cdot\nabla_x R(x_0)$ via `DRaFT-K`: `reward_scale=1.0`, `anchor_weight=0.1`, `trunc_backprop_steps=1` | `refl/*` (`loss`, `reward_mean`, `anchor_loss`) |
-| 13 | Video-Native | `VideoGrpoTrainer` | `VideoGrpoConfig` | `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `temporal_smoothness_penalty=0.1`, `flicker_penalty=0.2`, `early_chunk_weight=1.25` | `video_grpo/*` (`loss`, `reward_mean`, `temporal_penalty`) |
-| 14 | Video / Distill | `SelfForcingVideoTrainer` | `SelfForcingConfig` | Student KV-cached chunks (`SelfForcingVideoItem`) + DMD2: `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `boundary_continuity_weight=0.1`, `grad_horizon_chunks=None` | `self_forcing/*` (`loss`, `fake_score_loss`, `continuity_loss`) |
-| 15 | Audio-LM | `AudioLmGrpoTrainer` | `AudioLmGrpoConfig` | `rvq_multi_codebook_grpo_loss` + `audio_text_alignment_loss`: `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `alignment_penalty_weight=0.05`, `[1.0, 8.0]` frames/tok | `audio_grpo/*` (`loss`, `reward_mean`, `alignment_penalty`) |
-| 16 | Audio-LM / Alignment | `AudioLmDpoTrainer` | `AudioLmDpoConfig` | `beta=0.1`, `loss_kind=Sigmoid`/`Ipo`/`Cdpo`/`SimPo`, `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `length_normalize=true` | `audio_dpo/*` (`loss`, `margin`, `accuracy`) |
-| 17 | Audio-LM / Distill | `AudioLmOpdTrainer` | `AudioLmOpdConfig` | `group_size=2`, `mode=SpeechToSpeech` or `TextTeacherToAudioStudent`, `divergence=ReverseKl`, `acoustic_anchor_weight=0.2` | `audio_opd/*` (`loss`, `distill_loss`, `acoustic_anchor_kl`) |
-| 18 | Control / Robotics | `EnvPpoTrainer` | `EnvPpoConfig` | `SyncVecEnv` + `ControlActorCritic`: `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01` | `env_ppo/*` (`loss`, `policy_loss`, `value_loss`, `entropy`) |
-| 19 | Control / Robotics | `SacTrainer` | `SacConfig` | Twin-Q + Polyak + `ReplayBuffer`: `gamma=0.99`, `tau=0.005`, `batch_size=32`, `learning_starts=32`, `initial_alpha=0.2`, `auto_alpha=true`, `target_entropy=-1.0`, `alpha_lr=3e-4` | `sac/*` (`critic_loss`, `actor_loss`, `alpha`, `alpha_loss`) |
-| 20 | Control / Robotics | `DqnTrainer` | `DqnConfig` | Double-DQN (`double_dqn_huber_loss`): `gamma=0.99`, `batch_size=32`, `learning_starts=32`, `target_update_every=10`, `target_tau=1.0`, `huber_delta=1.0`, `eps=1.0->0.05` over `500` steps | `dqn/*` (`loss`, `epsilon`, `mean_q`) |
-| 21 | Multi-Agent RL | `MappoTrainer` | `MappoConfig` | CTDE MAPPO (`use_centralized_critic=true`) / IPPO, `individual_reward_weight=0.5`, `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95` | `mappo/*` (`loss`, `policy_loss`, `value_loss`, `reward_mean`) |
-| 22 | Robotics / VLA | `RoboticsChunkPpoTrainer` | `RoboticsChunkPpoConfig` | Receding-horizon action chunks + `clamp_action_chunk_safe` (`safety_penalty_coef=0.1`), BC KL anchor (`kl_beta=0.05`), Dyna WAM `ChunkWorldImaginer` (`imagination_horizon`) | `robotics_ppo/*` (`loss`, `kl`, `safety_violations`, `reward_mean`) |
-| 23 | World Model | `DreamerTrainer` | `DreamerConfig` | RSSM (`world_dynamics_kl_loss` free-bits) + `dreamer_lambda_returns` + `symlog`/`symexp`: `world_model_lr=3e-4`, `batch_size=16`, `learning_starts=16`, `imagination_horizon=8`, `gamma=0.99`, `lambda=0.95` | `dreamer/*` (`total_loss`, `world_model_loss`, `dynamics_kl`, `actor_loss`, `critic_loss`) |
-| 24 | Distillation (Non-RL) | `DepthDistillationTrainer` | `DepthDistillationConfig` | `distill::depth_distillation`: `max_loops=4`, `temperature=1.0`, `DepthDistillationMode::{Ladder,TopTeacher}`, `OpdDivergenceKind::{ForwardKl,ReverseKl,GeneralizedJsd,SkewKl}`, `kl_weight=1.0`, `ce_weight=0.0`, `anchor_kl_weight=0.05` | `depth_distill/*` (`total_loss`, `mean_pair_loss`, `anchor_kl_loss`, `mean_accept_prob`, `top1_match_rate`) |
+| 1 | `rl::llm` | `GrpoTrainer` | `GrpoConfig` | `group_size=4`, `ppo_epochs=1`, `clip_low=0.2`, `clip_high=0.2`, `kl_beta=0.04`, `kl_estimator=K3`, `StandardGrpo`/`DrGrpo`/`Rloo` | `grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
+| 2 | `rl::llm` | `AgenticGrpoTrainer` | `AgenticGrpoConfig` | `<tool_response>` masking, `SurrogateObjective::{PpoClip,Cispo,Gspo}`, DAPO `drop_zero_std_groups=true`, `clip_high=0.28`, `turn_gamma=0.99`, `max_policy_lag` | `agentic_grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
+| 3 | `rl::llm` | `PpoTrainer` | `PpoConfig` | `GaeEstimator`: `ppo_epochs=2`, `gamma=1.0`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01`, `kl_coef=0.05` | `ppo/*` (`loss`, `policy_loss`, `value_loss`, `approx_kl`) |
+| 4 | `alignment::` | `DpoTrainer` | `DpoConfig` | `beta=0.1`, `length_normalize=false`; 6 variants: `Sigmoid`, `Ipo`, `Cdpo`, `SimPo`, `Kto` (`step_kto`), `Orpo` | `dpo/*`, `orpo/*`, `kto/*` (`loss`, `margin`, `accuracy`) |
+| 5 | `supervised::` | `SftTrainer` | `SftConfig` | `completion_only=true` (`sft_masked_ce_loss`, `loss_mask=false` zeroes prompt grads) | `sft/*` (`loss`, `perplexity`) |
+| 6 | `alignment::` | `RewardTrainer` | `RewardConfig` | `margin=0.0`, Bradley-Terry $-\log\sigma(r(y^+) - r(y^-) - m)$ | `rm/*` (`loss`, `accuracy`, `margin`) |
+| 7 | `distill::` | `OpdTrainer` | `OpdConfig` | `group_size=2`, `distill_weight=1.0`, `rl_weight=0.0`, `clip_range=0.2`; `ReverseKl`, `ForwardKl`, `GeneralizedJsd{beta}`, `SkewKl{alpha}` | `opd/*` (`loss`, `distill_loss`, `mean_log_ratio`) |
+| 8 | `distill::` | `DmdTrainer` | `DmdConfig` | `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `normalize_dmd_grad=true`, `gan_weight=0.0`, `regression_anchor_weight=0.0` | `dmd/*` (`loss`, `fake_score_loss`, `gan_loss`) |
+| 9 | `distill::` | `ScmTrainer` | `ScmConfig` | TrigFlow $x_t = \cos(\frac{\pi}{2}t)x_0 + \sin(\frac{\pi}{2}t)\epsilon$, Pseudo-Huber `huber_c=0.05`, `tangent_warmup_steps=10` | `scm/*` (`loss`, `warmup_scale`) |
+| 10 | `rl::diffusion` | `FlowGrpoTrainer` | `FlowGrpoConfig` (+ `GrpoGuardConfig`) | 5D `[B,T,C,H,W]` SDE log-probs (`ddpo_flow_grpo_loss`): `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `video_early_step_boost=1.0`; optional `grpo_guard_regulated_ratio` (`target_std=0.2`, `eps_low=0.2`, `eps_high=0.28`) | `flow_grpo/*` (`loss`, `reward_mean`, `kl`, `clip_fraction`) |
+| 11 | `alignment::` | `DiffusionDpoTrainer` | `DiffusionDpoConfig` | Denoising error margin vs. ref; `beta=100.0` (`500..5000` pixel/latent MSE; `1..10` velocity targets) | `diffusion_dpo/*` (`loss`, `margin`, `accuracy`) |
+| 12 | `distill::` | `ReflTrainer` | `ReflConfig` | Direct $-\text{reward\_scale}\cdot\nabla_x R(x_0)$ via `DRaFT-K`: `reward_scale=1.0`, `anchor_weight=0.1`, `trunc_backprop_steps=1` | `refl/*` (`loss`, `reward_mean`, `anchor_loss`) |
+| 13 | `rl::video` | `VideoGrpoTrainer` | `VideoGrpoConfig` | `group_size=4`, `clip_low=0.1`, `clip_high=0.1`, `kl_beta=0.02`, `temporal_smoothness_penalty=0.1`, `flicker_penalty=0.2`, `early_chunk_weight=1.25` | `video_grpo/*` (`loss`, `reward_mean`, `temporal_penalty`) |
+| 14 | `distill::` | `SelfForcingVideoTrainer` | `SelfForcingConfig` | Student KV-cached chunks (`SelfForcingVideoItem`) + DMD2: `fake_score_lr=1e-4`, `fake_score_steps_per_gen_step=2`, `boundary_continuity_weight=0.1`, `grad_horizon_chunks=None` | `self_forcing/*` (`loss`, `fake_score_loss`, `continuity_loss`) |
+| 15 | `rl::audio_lm` | `AudioLmGrpoTrainer` | `AudioLmGrpoConfig` | `rvq_multi_codebook_grpo_loss` + `audio_text_alignment_loss` + `negative_wer_reward`: `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `alignment_penalty_weight=0.05` | `audio_grpo/*` (`loss`, `reward_mean`, `alignment_penalty`) |
+| 16 | `alignment::` | `AudioLmDpoTrainer` | `AudioLmDpoConfig` | `beta=0.1`, `loss_kind=Sigmoid`/`Ipo`/`Cdpo`/`SimPo`, `text_weight=1.0`, `codebook_weights=[1.0, 0.5, 0.25, 0.25]`, `length_normalize=true` | `audio_dpo/*` (`loss`, `margin`, `accuracy`) |
+| 17 | `distill::` | `AudioLmOpdTrainer` | `AudioLmOpdConfig` | `group_size=2`, `mode=SpeechToSpeech` or `TextTeacherToAudioStudent`, `divergence=ReverseKl`, `acoustic_anchor_weight=0.2` | `audio_opd/*` (`loss`, `distill_loss`, `acoustic_anchor_kl`) |
+| 18 | `rl::control` | `EnvPpoTrainer` | `EnvPpoConfig` | `SyncVecEnv` + `ControlActorCritic`: `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95`, `clip_range=0.2`, `vf_coef=0.5`, `entropy_coef=0.01` | `env_ppo/*` (`loss`, `policy_loss`, `value_loss`, `entropy`) |
+| 19 | `rl::control` | `SacTrainer` | `SacConfig` | Twin-Q + Polyak + `ReplayBuffer`: `gamma=0.99`, `tau=0.005`, `batch_size=32`, `learning_starts=32`, `initial_alpha=0.2`, `auto_alpha=true`, `target_entropy=-1.0`, `alpha_lr=3e-4` | `sac/*` (`critic_loss`, `actor_loss`, `alpha`, `alpha_loss`) |
+| 20 | `rl::control` | `DqnTrainer` | `DqnConfig` | Double-DQN (`double_dqn_huber_loss`): `gamma=0.99`, `batch_size=32`, `learning_starts=32`, `target_update_every=10`, `target_tau=1.0`, `huber_delta=1.0`, `eps=1.0->0.05` over `500` steps | `dqn/*` (`loss`, `epsilon`, `mean_q`) |
+| 21 | `rl::multi_agent` | `MappoTrainer` | `MappoConfig` | CTDE MAPPO (`use_centralized_critic=true`) / IPPO, `individual_reward_weight=0.5`, `rollout_steps=32`, `ppo_epochs=4`, `gamma=0.99`, `gae_lambda=0.95` | `mappo/*` (`loss`, `policy_loss`, `value_loss`, `reward_mean`) |
+| 22 | `rl::robotics` | `RoboticsChunkPpoTrainer` | `RoboticsChunkPpoConfig` | Receding-horizon action chunks + `clamp_action_chunk_safe` (`safety_penalty_coef=0.1`), BC KL anchor (`kl_beta=0.05`), Dyna WAM `ChunkWorldImaginer` (`imagination_horizon`) | `robotics_ppo/*` (`loss`, `kl`, `safety_violations`, `reward_mean`) |
+| 23 | `rl::world` | `DreamerTrainer` | `DreamerConfig` | RSSM (`world_dynamics_kl_loss` free-bits) + `dreamer_lambda_returns` + `symlog`/`symexp`: `world_model_lr=3e-4`, `batch_size=16`, `learning_starts=16`, `imagination_horizon=8`, `gamma=0.99`, `lambda=0.95` | `dreamer/*` (`total_loss`, `world_model_loss`, `dynamics_kl`, `actor_loss`, `critic_loss`) |
+| 24 | `distill::` | `DepthDistillationTrainer` | `DepthDistillationConfig` | `max_loops=4`, `temperature=1.0`, `DepthDistillationMode::{Ladder,TopTeacher}`, `OpdDivergenceKind::{ForwardKl,ReverseKl,GeneralizedJsd,SkewKl}`, `kl_weight=1.0`, `ce_weight=0.0`, `anchor_kl_weight=0.05` | `depth_distill/*` (`total_loss`, `mean_pair_loss`, `anchor_kl_loss`, `mean_accept_prob`, `top1_match_rate`) |
+| 25 | `distill::` | `MeanFlowTrainer` | `MeanFlowConfig` | 1-NFE average velocity JVP (`mean_flow_step`): `adaptive_p=1.0`, `adaptive_c=1e-3`, optional `jvp_clip_norm` | `mean_flow/*` (`loss`, `mse_loss`, `adaptive_weight`, `one_step_nfe_residual`) |
+| 26 | `distill::` | `ShortcutScfmTrainer` | `ShortcutScfmConfig` | 2-step velocity self-consistency (`shortcut_scfm_step`): `sc_weight=1.0`, `fm_weight=0.25`, `cumulative_weight=0.1` | `shortcut_scfm/*` (`total_loss`, `sc_loss`, `fm_loss`, `cumulative_loss`) |
+| 27 | `distill::` | `OfflineStreamingConsistencyTrainer` | `AsrConsistencyConfig` | Offline teacher -> causal streaming ASR consistency: `temperature=2.0`, `divergence=ForwardKl`, `distill_weight=1.0`, `ce_weight=0.5`, `streaming_chunk_ms=160.0` | `asr_consistency/*` (`total_loss`, `distill_loss`, `ce_loss`) |
+| 28 | `distill::` | `CausVidWorldDistillTrainer` | `CausVidConfig` | Causal action-conditioned world distillation: `score_matching_weight=1.0`, `dmd_weight=0.5`, `normalize_dmd=true`, `action_guidance_weight=0.25`, `action_guidance_scale=1.0`, `frame_weight_decay=1.0` | `causvid/*` (`total_loss`, `score_matching_loss`, `dmd_loss`, `action_guidance_loss`) |
+| 29 | `rl::llm` | `CascadeRlOrchestrator` | `CascadeRlConfig` | Serialized Stage 1 offline MPO/DPO (`dpo_beta=0.1`, `min_offline_steps=4`) -> Stage 2 online GRPO (`clip_low=0.2`, `clip_high=0.28`, `total_kl_budget=1.0`, `offline_kl_budget_fraction=0.4`) | `cascade_rl/*` (`stage`, `offline_loss`, `online_loss`, `kl_budget_used`) |
+| 30 | `rl::robotics` | `ReinFlowTrainer` | `ReinFlowConfig` | Flow-SDE learnable Gaussian noise exploration (`reinflow_step_loss`): `clip_low=0.2`, `clip_high=0.2`, `entropy_coef=0.01`, `kl_beta=0.02`, `kl_estimator=K3`, `min_log_sigma=-10.0`, `max_log_sigma=2.0` | `reinflow/*` (`total_loss`, `policy_loss`, `entropy`, `kl_loss`, `approx_kl`) |
+| 31 | `rl::robotics` | `FlowQlearningTrainer` | `FlowQlearningConfig` | Zero-ODE-BPTT 3-term FQL (`fql_step`): Flow BC + Bellman TD critic + 1-step distilled actor (`gamma=0.99`, `alpha_distill=10.0`, `bc_weight=1.0`, `critic_weight=1.0`, `actor_weight=1.0`) | `fql/*` (`total_loss`, `bc_loss`, `critic_loss`, `actor_loss`, `distill_mse`) |
 
 #### `DpoTrainer` Six Preference Objectives (`PreferenceAlgorithm` / `DpoLossKind`)
 
@@ -404,11 +430,13 @@ Every trainer wraps `TrainConfig` (`learning_rate`, `max_grad_norm`, `weight_syn
 | Unpaired thumbs-up / thumbs-down logs | `DpoTrainer` (`Kto`, `step_kto`) | Adjust `desirable_weight` / `undesirable_weight` |
 | Distilling a 70B teacher into a 7B student | `OpdTrainer` (`ReverseKl` / `GeneralizedJsd`) | Add `rl_weight > 0` for hybrid OPD+RLVR |
 | Aligning shallow loops of a looped transformer for `loop_draft` / elastic exit | `DepthDistillationTrainer` (`Ladder` / `TopTeacher`) | Tune `temperature`, `divergence`, and `anchor_kl_weight` (`0.05`); monitor `depth_distill/mean_accept_prob` |
-| Compressing 50-step DiT/Flow into 1–4 steps | `DmdTrainer` or `ScmTrainer` | `DmdTrainer` (`fake_score_steps_per_gen_step=3..5`) for sharpest 1–4 step fidelity |
-| Image/video flow RL with non-differentiable rewards | `FlowGrpoTrainer` / `VideoGrpoTrainer` | `video_early_step_boost=1.2..1.5`; tune `flicker_penalty` |
+| Compressing 50-step DiT/Flow into 1–4 steps | `MeanFlowTrainer`, `ShortcutScfmTrainer`, `DmdTrainer`, or `ScmTrainer` | `MeanFlowTrainer` for 1-NFE JVP flow maps; `ShortcutScfmTrainer` for self-consistent step doubling; `DmdTrainer` for adversarial sharpness |
+| Image/video flow RL with non-differentiable rewards | `FlowGrpoTrainer` (+ `GrpoGuardConfig`) / `VideoGrpoTrainer` | Enable `grpo_guard_regulated_ratio` (`target_std=0.2`); `video_early_step_boost=1.2..1.5`; tune `flicker_penalty` |
+| Offline preference -> online RLVR cascade (InternVL3.5) | `CascadeRlOrchestrator` | Budget KL across stages (`total_kl_budget=1.0`, `offline_kl_budget_fraction=0.4`, `CascadeTransitionPolicy`) |
 | Diffusion with differentiable aesthetic/physics reward | `ReflTrainer` | `trunc_backprop_steps=1..4`, `anchor_weight=0.1` |
-| Streaming causal video without exposure-bias drift | `SelfForcingVideoTrainer` | Set `grad_horizon_chunks` for minute-long videos |
-| Speech Codec-LM RL or cross-modal text distillation | `AudioLmGrpoTrainer` / `AudioLmOpdTrainer` | Tune `codebook_weights` & `TextTeacherToAudioStudent` (`acoustic_anchor_weight=0.2`) |
+| Streaming causal video / action-guided world models | `SelfForcingVideoTrainer` / `CausVidWorldDistillTrainer` | Set `grad_horizon_chunks` or tune `action_guidance_weight` + `frame_weight_decay` |
+| Speech Codec-LM RL, WER optimization, or streaming ASR distillation | `AudioLmGrpoTrainer` (+ `negative_wer_reward`), `AudioLmOpdTrainer`, `OfflineStreamingConsistencyTrainer` | Tune `codebook_weights`, `streaming_chunk_ms=160.0`, and `temperature=2.0` |
+| Flow-policy robotics RL (online SDE vs. zero-BPTT offline/online) | `ReinFlowTrainer` / `FlowQlearningTrainer` (FQL) | `ReinFlowTrainer` (`min_log_sigma=-10`, `entropy_coef=0.01`); `FlowQlearningTrainer` (`alpha_distill=10.0`, zero ODE BPTT) |
 | Fast parallel physics vs. expensive continuous robotics | `EnvPpoTrainer` / `SacTrainer` / `DreamerTrainer` | `EnvPpoTrainer` for 1000+ envs; `SacTrainer` (`target_entropy=-dim(A)`); `DreamerTrainer` (`imagination_horizon=8..15`) |
 :::
 

@@ -5,6 +5,7 @@
 //! - [`gov_and_transport`] (`169`): Top-level `ServingEngine` facade, 48B `TenantSlaPolicy` WFQ `AdmissionGovernanceController`, `WeightHotSwapCoordinator` (48B `WeightSwapReceipt`), `ServingTransportPort` & 32B `TokenStreamFrame`
 //! - [`decision`]: Model-agnostic calibrated decision runtime (`CandidateSuffixTrie`, `DecisionPrimitive`, `CalibrationMetrics`, `TemperatureScaler`, `EscalationPolicy`, `DecisionRuntime`)
 //! - [`cross_loop`]: 4-Pillar Hardware-Aware Looped Transformer TPS Acceleration Engine (`LoopedL2ResidencyPlanner`, `CrossLoopBatchScheduler`, `ContinuousDepthBatcher`, `LoopFoldPlanner`, `LoopCacheCycleBatcher`, `LoopedTpsRooflineEstimator`)
+//! - [`multimodal_runtime`]: Phase 2 Multimodal, Looped Diffusion, Intern DvD, Physical AI Dual-System + RTC, and Unified Streaming ASR runtime (`RollingVideoKvCache`, `DiffusionStepCacheRuntime`, `DecoupledVisionPrefillPipeline`, `AsyncDualSystemCoordinator`, `UnifiedAsrStreamController`)
 
 pub mod compiled_step;
 pub mod composable_kv;
@@ -13,6 +14,7 @@ pub mod decision;
 pub mod disagg;
 pub mod gov_and_transport;
 pub mod model_binding;
+pub mod multimodal_runtime;
 pub mod pipeline;
 pub mod serving_attn;
 pub mod spec_and_lora;

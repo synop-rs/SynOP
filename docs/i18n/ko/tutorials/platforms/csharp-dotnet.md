@@ -33,6 +33,7 @@
 | **NAVER DLoop · `PerLoop`/`LastLoop` KV** | `Nn/Nn.cs` (`NnUtils`), `Serve/Serve.cs` (`ServeRuntime`) | `NnUtils.DLoopStageConfidence` (`DLoopConfidenceMetric`), `ServeRuntime.RecurrentKvEffectiveSlots` (`RecurrentKvCacheMode.PerLoop \| LastLoop`) |
 | **보정 의사결정 · 에스컬레이션** | `Serve/Serve.cs` (`ServeRuntime`) | `FitTemperatureNewton`, `ScoreDecisionCandidates`, `ComputeCalibrationMetrics`, `EvaluateEscalationGate` |
 | **RLCD · 탄력적 깊이 증류 · RL** | `Rl/Rl.cs` (`RlOps`), `Rl/RlTrainers.cs` | `CalibratedDecisionLoss`, `RlcdReward`, `PpoClipLossMasked`, `CispoLossMasked`, `GspoLossMasked`, `DistillDepthStep`, 20개 IL2CPP AOT 라이브 트레이너 |
+| **6대 멀티모달 · 루프 디퓨전 · ASR · 피지컬 AI (15심볼)** | `SynopCompute`, `NnUtils`, `RlOps` | `RadialSpatiotemporalAttn`, `Svg2SemanticBlockSparseAttn`, `SageSmoothQuantAttn`, `TdtTransducerForwardLoss`/`TdtGreedyDecode`, `FastDctActionEncode`/`Decode`, `RtcBlendPrefixInpaint`, `LatentCycleShiftFrames`, `MeanFlowStep`, `ShortcutScfmStep`, `GrpoGuardRegulatedRatio`, `NegativeWerReward`, `ReinFlowStepLoss`, `FqlStep` |
 | **자동미분 · 수학 · 분산 · 입출력 · 진단** | `Autograd/`, `Hal/`, `Dist/`, `Linalg/`, `Io/`, `Model/`, `Inspect/` | `MathEngines.So3ExpMap`, `MathEngines.BirkhoffRiemannianStep`, `DeviceMesh`, `Safetensors`/`GGUF`, `Diagnostics` |
 | **중앙 허브 트랜스파일러** | `Translate/SynopTranslate.cs` (`SynopTranslationHub`) | `SupportedDialectsJson`, `TranspileHfConfigJson`, `WeaveAllJson`, `TranslateSymbolThroughHubJson` |
 
@@ -140,5 +141,6 @@ public static class Program
 
 - [Unity 통합 가이드](unity.html)
 - [08 — 다중 언어 네이티브 연동 및 게임·모바일 엔진](../../guides/08-polyglot-interop-and-engines.html)
+- [멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI 핵심 개념](../../concepts/multimodal-looped-diffusion-and-physical-ai.html)
 - [오류 코드와 문제 해결 사전](../../operations/error-codes-and-troubleshooting.html)
 - [보안과 C99 ABI 경계 체크리스트](../../operations/security-and-abi-checklist.html)

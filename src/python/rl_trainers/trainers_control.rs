@@ -96,7 +96,7 @@ impl PyEnvPpoTrainer {
             if num_envs == 0 {
                 return Err(PyValueError::new_err("num_envs must be >= 1"));
             }
-            let accepts_idx = callable_max_positional_args(py, env).map_or(true, |n| n >= 1);
+            let accepts_idx = callable_max_positional_args(py, env).is_none_or(|n| n >= 1);
             for i in 0..num_envs {
                 let inst = if accepts_idx {
                     env.call1((i,))?

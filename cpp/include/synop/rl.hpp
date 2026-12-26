@@ -84,6 +84,72 @@ static_assert(
     "SynopDepthDistillationResult ABI layout mismatch"
 );
 
+struct MeanFlowStepOutput {
+    SynopMeanFlowResult summary{};
+    std::vector<double> u_target;
+    std::vector<double> d_u_pred;
+};
+
+struct ShortcutScfmStepOutput {
+    SynopShortcutScfmResult summary{};
+    std::vector<double> s_target;
+    std::vector<double> d_s_2d;
+    std::optional<std::vector<double>> d_s_base;
+};
+
+struct GrpoGuardRatioOutput {
+    SynopGrpoGuardResult summary{};
+    std::vector<double> normalized_log_ratios;
+    std::vector<double> unclipped_ratios;
+    std::vector<double> regulated_ratios;
+};
+
+struct ReinFlowStepOutput {
+    SynopReinFlowResult summary{};
+    std::vector<double> per_step_log_probs;
+    std::vector<double> d_mu_flat;
+    std::vector<double> d_log_sigma_flat;
+};
+
+struct FqlStepOutput {
+    SynopFqlResult summary{};
+    std::vector<double> d_v_pred;
+    std::vector<double> d_a_1step;
+};
+
+static_assert(
+    sizeof(SynopMeanFlowResult) == 64 && alignof(SynopMeanFlowResult) == 8,
+    "SynopMeanFlowResult ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopShortcutScfmResult) == 48 && alignof(SynopShortcutScfmResult) == 8,
+    "SynopShortcutScfmResult ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopGrpoGuardConfig) == 40 && alignof(SynopGrpoGuardConfig) == 8,
+    "SynopGrpoGuardConfig ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopGrpoGuardResult) == 32 && alignof(SynopGrpoGuardResult) == 8,
+    "SynopGrpoGuardResult ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopReinFlowConfig) == 56 && alignof(SynopReinFlowConfig) == 8,
+    "SynopReinFlowConfig ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopReinFlowResult) == 64 && alignof(SynopReinFlowResult) == 8,
+    "SynopReinFlowResult ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopFqlConfig) == 40 && alignof(SynopFqlConfig) == 8,
+    "SynopFqlConfig ABI layout mismatch"
+);
+static_assert(
+    sizeof(SynopFqlResult) == 64 && alignof(SynopFqlResult) == 8,
+    "SynopFqlResult ABI layout mismatch"
+);
+
 struct GaeResult {
     std::vector<float> advantages;
     std::vector<float> returns;
@@ -5186,6 +5252,264 @@ template <typename LogProbFn, typename ValueFn, typename ApplyStepFn>
         ce_weight,
         anchor_kl_weight,
         out.d_student_logits.data(),
+        &out.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+// ============================================================================
+// 13. Multimodal & Physical AI Distillation / RL Primitives
+//     (MeanFlow, Shortcut/SCFM, GRPO-Guard, Negative-WER, ReinFlow, FQL)
+// ============================================================================
+
+[[nodiscard]] inline SynopGrpoGuardConfig default_grpo_guard_config() noexcept {
+    return SynopGrpoGuardConfig{0.2, 1e-8, 0.2, 0.28, 0u, 0u, {0, 0, 0, 0, 0, 0}};
+}
+
+[[nodiscard]] inline SynopReinFlowConfig default_reinflow_config() noexcept {
+    return SynopReinFlowConfig{
+        0.2, 0.2, 0.01, 0.02, -10.0, 2.0, SYNOP_RL_KL_K3, 0u, {0, 0, 0}
+    };
+}
+
+[[nodiscard]] inline SynopFqlConfig default_fql_config() noexcept {
+    return SynopFqlConfig{0.99, 10.0, 1.0, 1.0, 1.0};
+}
+
+[[nodiscard]] inline Expected<MeanFlowStepOutput> mean_flow_step(
+    std::span<const double> u_pred,
+    std::span<const double> v_t,
+    std::span<const double> jvp_du_dt,
+    double r,
+    double t,
+    double adaptive_p = 1.0,
+    double adaptive_c = 1e-3,
+    std::optional<double> jvp_clip_norm = std::nullopt
+) {
+    if (u_pred.size() != v_t.size() || u_pred.size() != jvp_du_dt.size()) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "mean_flow_step length mismatch");
+    }
+    MeanFlowStepOutput out{};
+    out.u_target.resize(u_pred.size(), 0.0);
+    out.d_u_pred.resize(u_pred.size(), 0.0);
+    const SynopStatus st = synop_mean_flow_step(
+        u_pred.data(),
+        v_t.data(),
+        jvp_du_dt.data(),
+        u_pred.size(),
+        r,
+        t,
+        adaptive_p,
+        adaptive_c,
+        static_cast<uint8_t>(jvp_clip_norm.has_value() ? 1u : 0u),
+        jvp_clip_norm.has_value() ? *jvp_clip_norm : 0.0,
+        out.u_target.data(),
+        out.d_u_pred.data(),
+        &out.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<ShortcutScfmStepOutput> shortcut_scfm_step(
+    std::span<const double> s_2d,
+    std::span<const double> s_1,
+    std::span<const double> s_2,
+    double t,
+    double step_size_d,
+    double sc_weight = 1.0,
+    double fm_weight = 0.25,
+    double cumulative_weight = 0.1,
+    std::span<const double> fm_s_base = {},
+    std::span<const double> fm_v_true = {},
+    std::span<const double> cumulative_target = {}
+) {
+    const size_t dim = s_2d.size();
+    if (s_1.size() != dim || s_2.size() != dim) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "shortcut_scfm_step velocity length mismatch");
+    }
+    const bool has_fm = !fm_s_base.empty() || !fm_v_true.empty();
+    if (has_fm && (fm_s_base.size() != dim || fm_v_true.size() != dim)) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "shortcut_scfm_step fm_anchor length mismatch");
+    }
+    const double* cum_ptr = nullptr;
+    if (!cumulative_target.empty()) {
+        if (cumulative_target.size() != dim) {
+            return ErrorInfo::make(
+                SYNOP_ERR_INVALID_ARG, "shortcut_scfm_step cumulative_target length mismatch"
+            );
+        }
+        cum_ptr = cumulative_target.data();
+    }
+    ShortcutScfmStepOutput out{};
+    out.s_target.resize(dim, 0.0);
+    out.d_s_2d.resize(dim, 0.0);
+    double* d_base_ptr = nullptr;
+    if (has_fm) {
+        out.d_s_base.emplace(dim, 0.0);
+        d_base_ptr = out.d_s_base->data();
+    }
+    const SynopStatus st = synop_shortcut_scfm_step(
+        s_2d.data(),
+        s_1.data(),
+        s_2.data(),
+        dim,
+        t,
+        step_size_d,
+        has_fm ? fm_s_base.data() : nullptr,
+        has_fm ? fm_v_true.data() : nullptr,
+        cum_ptr,
+        sc_weight,
+        fm_weight,
+        cumulative_weight,
+        out.s_target.data(),
+        out.d_s_2d.data(),
+        d_base_ptr,
+        &out.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<GrpoGuardRatioOutput> grpo_guard_regulated_ratio(
+    std::span<const double> group_log_ratios,
+    const SynopGrpoGuardConfig& cfg = default_grpo_guard_config()
+) {
+    GrpoGuardRatioOutput out{};
+    out.normalized_log_ratios.resize(group_log_ratios.size(), 0.0);
+    out.unclipped_ratios.resize(group_log_ratios.size(), 0.0);
+    out.regulated_ratios.resize(group_log_ratios.size(), 0.0);
+    const SynopStatus st = synop_grpo_guard_regulated_ratio(
+        group_log_ratios.data(),
+        group_log_ratios.size(),
+        &cfg,
+        out.normalized_log_ratios.data(),
+        out.unclipped_ratios.data(),
+        out.regulated_ratios.data(),
+        &out.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<double> negative_wer_reward(
+    std::span<const char* const> reference_words,
+    std::span<const char* const> hypothesis_words
+) noexcept {
+    double reward = 0.0;
+    const SynopStatus st = synop_negative_wer_reward(
+        reference_words.empty() ? nullptr : reference_words.data(),
+        reference_words.size(),
+        hypothesis_words.empty() ? nullptr : hypothesis_words.data(),
+        hypothesis_words.size(),
+        &reward
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return reward;
+}
+
+[[nodiscard]] inline Expected<ReinFlowStepOutput> reinflow_step_loss(
+    std::span<const double> mu_flat,
+    std::span<const double> log_sigma_flat,
+    std::span<const double> next_actions_flat,
+    size_t num_steps,
+    size_t action_dim,
+    double old_log_prob,
+    double advantage,
+    std::optional<double> ref_log_prob = std::nullopt,
+    const SynopReinFlowConfig& cfg = default_reinflow_config()
+) {
+    if (num_steps == 0 || action_dim == 0) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "reinflow_step_loss requires num_steps > 0 and action_dim > 0"
+        );
+    }
+    if (num_steps > static_cast<size_t>(-1) / action_dim) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "reinflow_step_loss size overflow");
+    }
+    const size_t total = num_steps * action_dim;
+    if (mu_flat.size() != total || log_sigma_flat.size() != total ||
+        next_actions_flat.size() != total) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG, "reinflow_step_loss flat slice length mismatch"
+        );
+    }
+    ReinFlowStepOutput out{};
+    out.per_step_log_probs.resize(num_steps, 0.0);
+    out.d_mu_flat.resize(total, 0.0);
+    out.d_log_sigma_flat.resize(total, 0.0);
+    const SynopStatus st = synop_reinflow_step_loss(
+        mu_flat.data(),
+        log_sigma_flat.data(),
+        next_actions_flat.data(),
+        num_steps,
+        action_dim,
+        old_log_prob,
+        advantage,
+        static_cast<uint8_t>(ref_log_prob.has_value() ? 1u : 0u),
+        ref_log_prob.has_value() ? *ref_log_prob : 0.0,
+        &cfg,
+        out.per_step_log_probs.data(),
+        out.d_mu_flat.data(),
+        out.d_log_sigma_flat.data(),
+        &out.summary
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return out;
+}
+
+[[nodiscard]] inline Expected<FqlStepOutput> fql_step(
+    std::span<const double> v_pred,
+    std::span<const double> a0_noise,
+    std::span<const double> a1_data,
+    std::span<const double> a_1step,
+    std::span<const double> a_flow_sg,
+    std::span<const double> d_q_da,
+    double q_pred,
+    double reward,
+    bool done,
+    double next_target_q,
+    double q_1step,
+    const SynopFqlConfig& cfg = default_fql_config()
+) {
+    const size_t dim = v_pred.size();
+    if (a0_noise.size() != dim || a1_data.size() != dim || a_1step.size() != dim ||
+        a_flow_sg.size() != dim || d_q_da.size() != dim) {
+        return ErrorInfo::make(SYNOP_ERR_INVALID_ARG, "fql_step action slice length mismatch");
+    }
+    FqlStepOutput out{};
+    out.d_v_pred.resize(dim, 0.0);
+    out.d_a_1step.resize(dim, 0.0);
+    const SynopStatus st = synop_fql_step(
+        v_pred.data(),
+        a0_noise.data(),
+        a1_data.data(),
+        a_1step.data(),
+        a_flow_sg.data(),
+        d_q_da.data(),
+        dim,
+        q_pred,
+        reward,
+        static_cast<uint8_t>(done ? 1u : 0u),
+        next_target_q,
+        q_1step,
+        &cfg,
+        out.d_v_pred.data(),
+        out.d_a_1step.data(),
         &out.summary
     );
     if (st != SYNOP_OK) {

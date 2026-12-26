@@ -221,7 +221,7 @@ impl PyBuiltArchitecture {
         let reg: Arc<NetRegistry> = Arc::clone(self.inner.instance.registry());
         let mut pairs = Vec::new();
         for p in reg.path_registry().params() {
-            let dims: Vec<i64> = p.shape.iter().map(|&d| d as i64).collect();
+            let dims: Vec<i64> = p.shape.to_vec();
             let t = DenseTensor::zeros_f32(&ctx, &dims)
                 .map_err(|e| PyRuntimeError::new_err(format!("{e:?}")))?;
             pairs.push((p.id, t));

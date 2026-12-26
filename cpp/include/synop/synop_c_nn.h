@@ -2147,6 +2147,25 @@ SynopStatus synop_nn_dloop_stage_confidence(
     float* out_score
 );
 
+/* 14. Looped Diffusion & Real-Time Chunking (RTC) Stitching */
+SynopStatus synop_rtc_blend_prefix_inpaint(
+    const float* prev_chunk,
+    const float* proposed_chunk,
+    size_t horizon,
+    size_t action_dim,
+    size_t committed_prefix_len,
+    size_t delay_steps,
+    float soft_mask_decay,
+    float* out_blended,
+    size_t out_cap
+);
+SynopStatus synop_latent_cycle_shift_frames(
+    const SynopTensorHandle* video_latent,
+    size_t shift_offset,
+    uint8_t inverse,
+    SynopTensorHandle** out_tensor
+);
+
 #ifdef __cplusplus
 }
 #endif

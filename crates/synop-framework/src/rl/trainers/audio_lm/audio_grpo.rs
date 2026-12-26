@@ -57,6 +57,49 @@ impl Default for AudioLmGrpoConfig {
     }
 }
 
+/// Exact Levenshtein word edit distance reward `-WER` in `(-inf, 0.0]`.
+///
+/// Computes `WER = edit_distance(reference_words, hypothesis_words) / max(|reference_words|, 1)`:
+/// - Exact match (including both empty) returns `0.0`.
+/// - Non-empty hypothesis against empty reference returns `-(hypothesis_words.len() as f64)`.
+/// - Substitutions, deletions, and insertions each cost `1`; excess insertions can yield
+///   rewards strictly below `-1.0`.
+pub fn negative_wer_reward(reference_words: &[&str], hypothesis_words: &[&str]) -> f64 {
+    let r_len = reference_words.len();
+    let h_len = hypothesis_words.len();
+    if r_len == 0 && h_len == 0 {
+        return 0.0;
+    }
+    if r_len == 0 {
+        return -(h_len as f64);
+    }
+    if h_len == 0 {
+        return -1.0;
+    }
+
+    let mut prev: Vec<usize> = (0..=h_len).collect();
+    let mut curr = vec![0usize; h_len + 1];
+
+    for (i, &ref_w) in reference_words.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &hyp_w) in hypothesis_words.iter().enumerate() {
+            let sub_cost = usize::from(ref_w != hyp_w);
+            let del = prev[j + 1] + 1;
+            let ins = curr[j] + 1;
+            let sub = prev[j] + sub_cost;
+            curr[j + 1] = del.min(ins).min(sub);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+
+    let edit_dist = prev[h_len];
+    if edit_dist == 0 {
+        0.0
+    } else {
+        -((edit_dist as f64) / (r_len as f64))
+    }
+}
+
 /// Helper to unflatten `[text..., cb0..., cb1..., ...]` back into `(text_slice, Vec<cb_slices>)`.
 pub(crate) fn unflatten_audio_log_probs(
     aud: &AudioLmRollout,

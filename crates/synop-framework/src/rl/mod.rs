@@ -3,7 +3,7 @@
 //! Explicitly contrasts with non-RL sibling modules in `synop-framework`:
 //! - [`crate::supervised`]: Supervised Fine-Tuning (`SftTrainer`)
 //! - [`crate::alignment`]: Offline Preference Optimization & Reward Modeling (`DpoTrainer`, `RewardTrainer`, `DiffusionDpoTrainer`, `AudioLmDpoTrainer`)
-//! - [`crate::distill`]: Knowledge/Diffusion/Video Distillation & Direct Reward Fine-Tuning (`OpdTrainer`, `DmdTrainer`, `ScmTrainer`, `AudioLmOpdTrainer`, `SelfForcingVideoTrainer`, `ReflTrainer`)
+//! - [`crate::distill`]: Knowledge/Elastic-Depth/Diffusion/Flow/Video/World/Audio Distillation & Direct Reward Fine-Tuning (`OpdTrainer`, `DepthDistillationTrainer`, `DmdTrainer`, `ScmTrainer`, `MeanFlowTrainer`, `ShortcutScfmTrainer`, `AudioLmOpdTrainer`, `OfflineStreamingConsistencyTrainer`, `SelfForcingVideoTrainer`, `CausVidWorldDistillTrainer`, `ReflTrainer`)
 //! - [`crate::runtime`]: Shared Weight-Sync Resharding & Serving Adapters (`WeightSyncResharder`, `HotSwapWeightSync`, `LocalServeRollout`, `LoraDisableRef`, `CachedRefPolicy`)
 //! - `synop_math`: General mathematical transforms (`symlog`, `symexp`, `sigmoid_f64`, `log_sigmoid_f64`)
 
@@ -46,11 +46,16 @@ pub use spi::{
     WeightSyncReceipt, WorldModelBackend, WorldModelUpdateStats,
 };
 pub use trainers::{
-    clamp_action_chunk_safe, ActorCriticAction, ActorCriticEval, AgenticGrpoConfig,
-    AgenticGrpoTrainer, AudioLmGrpoConfig, AudioLmGrpoTrainer, ControlActorCritic,
-    DqnAgentBackend, DqnConfig, DqnTrainer, DreamerConfig, DreamerTrainer, EnvPpoConfig,
-    EnvPpoTrainer, FlowGrpoConfig, FlowGrpoTrainer, GrpoAdvantageKind, GrpoConfig, GrpoTrainer,
-    MappoConfig, MappoTrainer, PpoConfig, PpoTrainer, RoboticsChunkPpoConfig,
-    RoboticsChunkPpoTrainer, SacActorSample, SacAgentBackend, SacConfig, SacTrainer,
-    VideoGrpoConfig, VideoGrpoTrainer,
+    clamp_action_chunk_safe, flow_bc_interpolant, fql_step, grpo_guard_regulated_ratio,
+    negative_wer_reward, reinflow_gaussian_log_prob, reinflow_step_loss, ActorCriticAction,
+    ActorCriticEval, AgenticGrpoConfig, AgenticGrpoTrainer, AudioLmGrpoConfig,
+    AudioLmGrpoTrainer, CascadeKlHandoff, CascadeOfflineStepOutput, CascadeOnlineStepOutput,
+    CascadeRlConfig, CascadeRlOrchestrator, CascadeRlStage, CascadeRlTelemetry,
+    CascadeTransitionPolicy, ControlActorCritic, DqnAgentBackend, DqnConfig, DqnTrainer,
+    DreamerConfig, DreamerTrainer, EnvPpoConfig, EnvPpoTrainer, FlowGrpoConfig, FlowGrpoTrainer,
+    FlowQlearningConfig, FlowQlearningTrainer, FqlBatchReport, FqlStepInput, FqlStepOutput,
+    GrpoAdvantageKind, GrpoConfig, GrpoGuardConfig, GrpoGuardRatioOutput, GrpoTrainer, MappoConfig,
+    MappoTrainer, PpoConfig, PpoTrainer, ReinFlowConfig, ReinFlowGroupReport, ReinFlowStepOutput,
+    ReinFlowTrainer, ReinFlowTrajectoryInput, RoboticsChunkPpoConfig, RoboticsChunkPpoTrainer,
+    SacActorSample, SacAgentBackend, SacConfig, SacTrainer, VideoGrpoConfig, VideoGrpoTrainer,
 };

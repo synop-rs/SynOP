@@ -96,6 +96,7 @@ pub mod sdpa_plugin;
 pub use kernels::cpu_pool::{get_num_threads, set_num_threads};
 pub mod hybrid_ops;
 pub mod kv_compress_ops;
+pub mod multimodal_frontier_ops;
 pub mod optim_ops;
 pub mod rng;
 pub mod serving_attn;
@@ -194,6 +195,11 @@ pub use hybrid_ops::{
     adaln_rmsnorm, adaptive_delta_state_update, causal_conv1d_silu, embedding_gather_f32,
     gated_deltanet_recurrence, gated_deltaproduct_recurrence, partial_mrope, rmsnorm_gated,
     rmsnorm_zero_centered,
+};
+pub use multimodal_frontier_ops::{
+    fast_dct_action_decode, fast_dct_action_encode, radial_spatiotemporal_attn,
+    sage_smooth_quant_attn, svg2_semantic_block_sparse_attn, tdt_greedy_decode,
+    tdt_transducer_forward_loss,
 };
 pub use kv_compress_ops::{
     compute_head_retrieval_scores, gather_kv_by_head_indices, obs_window_attn_scores,

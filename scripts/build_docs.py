@@ -137,7 +137,7 @@ EN_UI: dict[str, Any] = {
         {
             "slug": "05-universal-rl-and-post-training",
             "title": "05. Universal RL & Post-Training",
-            "desc": "24 live post-training & RL trainers (RLVR, Agentic, MAPPO, Robotics, RLCD, Elastic Depth Distillation, Diffusion, Video, Audio-LM & Control)",
+            "desc": "31 live post-training & RL trainers (15 RL + 11 Distill/Direct-Reward + 4 Alignment + 1 SFT: RLVR, CascadeRL, GRPO-Guard, MeanFlow, Shortcut/SCFM, ASR Consistency, CausVid, ReinFlow, FQL, RLCD & Depth Distillation)",
         },
         {
             "slug": "06-deep-diagnostics-suite",
@@ -293,6 +293,26 @@ EXTRA_CONCEPTS_META: list[dict[str, Any]] = [
         },
         "category": "model-serve",
     },
+    {
+        "slug": "multimodal-looped-diffusion-and-physical-ai",
+        "titles": {
+            "en": "Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI",
+            "ko": "멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI",
+            "fr": "Multimodal, diffusion bouclée, Intern-S2-Mobius & IA physique",
+            "de": "Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI",
+            "es": "Multimodal, difusión en bucle, Intern-S2-Mobius e IA física",
+            "zh": "多模态、循环扩散、Intern-S2-Mobius 与具身物理 AI",
+        },
+        "descs": {
+            "en": "6-domain framework across Image Diffusion (MeanFlow/SCFM/GRPO-Guard/TaylorSeer/Sage), Looped Diffusion, Intern-S2-Mobius (Shared FFN + ViR/HiCo/DvD/CascadeRL), Streaming ASR (TDT/Ergodic/DelayedStreams), Video/World (Radial/SVG2/FramePack/CausVid), and Physical AI (FAST DCT/RTC/Async Dual-System/V-JEPA 2/ReinFlow/FQL).",
+            "ko": "이미지 디퓨전(MeanFlow·SCFM·GRPO-Guard·TaylorSeer·Sage), 루프 디퓨전, Intern-S2-Mobius(공유 FFN·ViR·HiCo·DvD·CascadeRL), 스트리밍 ASR(TDT·Ergodic·DelayedStreams), 비디오/월드모델(Radial·SVG2·FramePack·CausVid), 피지컬 AI(FAST DCT·RTC·비동기 듀얼시스템·V-JEPA 2·ReinFlow·FQL) 6대 영역 통합 아키텍처.",
+            "fr": "Architecture unifiée sur 6 domaines : diffusion/flux (MeanFlow, SCFM, GRPO-Guard, Sage), diffusion bouclée, Intern-S2-Mobius (FFN partagé, ViR, HiCo, DvD, CascadeRL), ASR streaming (TDT, Ergodic), vidéo/monde (Radial, SVG2, FramePack, CausVid) et IA physique (FAST DCT, RTC, double système asynchrone, ReinFlow, FQL).",
+            "de": "6-Domänen-Architektur für Bild-Diffusion (MeanFlow/SCFM/GRPO-Guard/Sage), Looped Diffusion, Intern-S2-Mobius (Shared FFN, ViR/HiCo/DvD/CascadeRL), Streaming-ASR (TDT/Ergodic), Video/World-Modelle (Radial/SVG2/FramePack/CausVid) und Physical AI (FAST DCT/RTC/Async Dual-System/ReinFlow/FQL).",
+            "es": "Arquitectura unificada en 6 dominios: difusión/flujo (MeanFlow, SCFM, GRPO-Guard, Sage), difusión en bucle, Intern-S2-Mobius (FFN compartido, ViR/HiCo/DvD/CascadeRL), ASR en streaming (TDT/Ergodic), vídeo/mundo (Radial/SVG2/FramePack/CausVid) e IA física (FAST DCT/RTC/sistema dual asíncrono/ReinFlow/FQL).",
+            "zh": "统一六大前沿领域架构：图像扩散与流匹配（MeanFlow/SCFM/GRPO-Guard/Sage）、循环扩散、Intern-S2-Mobius（共享 FFN/ViR/HiCo/DvD/CascadeRL）、流式语音识别（TDT/Ergodic/DelayedStreams）、视频与世界模型（Radial/SVG2/FramePack/CausVid）及物理 AI（FAST DCT/RTC/异步双系统/ReinFlow/FQL）。",
+        },
+        "category": "model-serve",
+    },
 ]
 
 
@@ -317,7 +337,7 @@ def extract_rl_trainers() -> list[dict[str, str]]:
         txt = mod_rs.read_text(encoding="utf-8")
         for m_block in re.finditer(r"pub use ([a-z_]+)::\{(.*?)\};", txt, re.S):
             family = default_family or m_block.group(1)
-            for name in re.findall(r"\b([A-Z][A-Za-z0-9]*Trainer)\b", m_block.group(2)):
+            for name in re.findall(r"\b([A-Z][A-Za-z0-9]*(?:Trainer|Orchestrator))\b", m_block.group(2)):
                 if name not in seen:
                     seen.add(name)
                     trainers.append({"name": name, "family": family})

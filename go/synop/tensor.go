@@ -119,6 +119,25 @@ func NewTensorFromInt64(data []int64, shape []int64) (*Tensor, error) {
 	return wrapTensor(raw), nil
 }
 
+// NewTensorFromInt32 creates an I32 tensor from host data and shape
+// (e.g., FAST DCT quantized action tokens or MoE slot indices).
+func NewTensorFromInt32(data []int32, shape []int64) (*Tensor, error) {
+	var raw *C.SynopTensorHandle
+	err := checkFFI(func() C.SynopStatus {
+		return C.synop_compute_tensor_from_i32(
+			i32Ptr(data),
+			C.size_t(len(data)),
+			i64Ptr(shape),
+			C.size_t(len(shape)),
+			&raw,
+		)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return wrapTensor(raw), nil
+}
+
 // Zeros creates a zero-initialized F32 tensor with the given shape.
 func Zeros(shape []int64) (*Tensor, error) {
 	var raw *C.SynopTensorHandle
@@ -317,6 +336,31 @@ func (t *Tensor) ToInt64() ([]int64, error) {
 	out := make([]int64, n)
 	err = checkFFI(func() C.SynopStatus {
 		return C.synop_tensor_copy_i64(h, i64Ptr(out), C.size_t(len(out)))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// ToInt32 copies an I32 tensor's contents into a new Go int32 slice.
+func (t *Tensor) ToInt32() ([]int32, error) {
+	h, err := t.handle()
+	if err != nil {
+		return nil, err
+	}
+	defer runtime.KeepAlive(t)
+
+	n, err := t.Numel()
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return []int32{}, nil
+	}
+	out := make([]int32, n)
+	err = checkFFI(func() C.SynopStatus {
+		return C.synop_compute_tensor_copy_i32(h, i32Ptr(out), C.size_t(len(out)))
 	})
 	if err != nil {
 		return nil, err

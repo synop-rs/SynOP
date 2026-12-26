@@ -1,9 +1,11 @@
 // Package synop provides idiomatic Go bindings for SynOP (`libsynop_ffi`) over
 // its pure ISO C99 ABI with PanicFirewall error propagation, GC-safe RAII
 // tensor handles, compile-time-guided Finite/MaskSafe tensor safety types,
-// Layer 1 quantized/FP8/fused decode ops, Layer 5 calibrated serving &
-// escalation gates, Layer 6 RLCD & masked RL surrogates, and the SynOP Central
-// Hub Transpiler.
+// Layer 1 quantized/FP8/fused decode & multimodal frontier ops (Radial, SVG2,
+// SageAttention, TDT, FAST DCT), Layer 3/5 RTC & looped-diffusion stitching,
+// calibrated serving & escalation gates, Layer 6 RLCD, masked RL surrogates &
+// physical AI training primitives (MeanFlow, Shortcut/SCFM, GRPO-Guard,
+// Negative-WER, ReinFlow, FQL), and the SynOP Central Hub Transpiler.
 package synop
 
 /*
@@ -123,6 +125,13 @@ func u64Ptr(s []uint64) *C.uint64_t {
 		return nil
 	}
 	return (*C.uint64_t)(unsafe.Pointer(&s[0]))
+}
+
+func i32Ptr(s []int32) *C.int32_t {
+	if len(s) == 0 {
+		return nil
+	}
+	return (*C.int32_t)(unsafe.Pointer(&s[0]))
 }
 
 func u32Ptr(s []uint32) *C.uint32_t {

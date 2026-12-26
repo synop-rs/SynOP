@@ -51,6 +51,7 @@ mod moe_and_loops;
 mod sampling_data;
 mod multimodal_bio;
 mod multimodal_deform;
+mod looped_diffusion_rtc;
 
 pub use core_layers::{
     NativeLinearTrainOutput, NativeLinear, NativeEmbedding, NativeRmsNorm, NativeLayerNorm,
@@ -120,3 +121,4 @@ pub use multimodal_deform::{
     NativeMultiScaleDeformableAttention, NativeConvTranspose3d, NativePatchEmbed3d,
     NativeUnpatchify3d, NativeSinusoidalTimestepEmbed, nn_cfg_combine, nn_fape_loss,
 };
+pub use looped_diffusion_rtc::{nn_rtc_blend_prefix_inpaint, nn_latent_cycle_shift_frames};

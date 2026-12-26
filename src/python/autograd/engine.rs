@@ -354,7 +354,6 @@ impl PyAnalysisEngine {
         match res {
             Ok(verified) => {
                 let norm = verified.total_norm().get();
-                drop(verified);
                 let py_grads: Vec<PyTensor> = ordered
                     .into_iter()
                     .map(|inner| PyTensor { inner })

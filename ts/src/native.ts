@@ -2341,6 +2341,98 @@ export interface NativeGatedDeltaProductOutput {
   state: NativeTensorHandle;
 }
 
+export interface NativeSparseAttnOutput {
+  out: NativeTensorHandle;
+  activeDensity: number;
+}
+
+export interface TdtGreedyDecodeResult {
+  tokens: number[];
+  frameTimestamps: number[];
+  framesSkipped: number;
+}
+
+export interface NativeFastDctActionEncodeOutput {
+  tokens: NativeTensorHandle;
+  coeffs: NativeTensorHandle;
+}
+
+export interface MeanFlowStepResult {
+  r: number;
+  t: number;
+  intervalSpan: number;
+  uTarget: number[];
+  adaptiveWeight: number;
+  mseLoss: number;
+  loss: number;
+  effectivePotentialLoss: number;
+  oneStepNfeResidual: number;
+  dUPred: number[];
+}
+
+export interface NativeShortcutScfmStepResult {
+  t: number;
+  stepSizeD: number;
+  sTarget: number[];
+  scLoss: number;
+  fmLoss: number;
+  cumulativeLoss: number;
+  totalLoss: number;
+  dS2d: number[];
+  dSBase?: number[] | null;
+}
+
+export interface GrpoGuardRatioResult {
+  rawMean: number;
+  rawStd: number;
+  normalizationScale: number;
+  normalizedLogRatios: number[];
+  unclippedRatios: number[];
+  regulatedRatios: number[];
+  clipFraction: number;
+}
+
+export interface ReinFlowStepResult {
+  totalLogProb: number;
+  perStepLogProbs: number[];
+  importanceRatio: number;
+  clipped: boolean;
+  policyLoss: number;
+  entropy: number;
+  klLoss: number;
+  approxKl: number;
+  totalLoss: number;
+  dMu: number[][];
+  dLogSigma: number[][];
+}
+
+export interface FqlStepInputObj {
+  vPred: number[];
+  a0Noise: number[];
+  a1Data: number[];
+  qPred: number;
+  reward: number;
+  done: boolean;
+  nextTargetQ: number;
+  a1Step: number[];
+  aFlowSg: number[];
+  q1Step: number;
+  dQDa: number[];
+}
+
+export interface FqlStepResult {
+  bcLoss: number;
+  tdTarget: number;
+  tdError: number;
+  criticLoss: number;
+  distillMse: number;
+  actorLoss: number;
+  totalLoss: number;
+  dVPred: number[];
+  dQPred: number;
+  dA1Step: number[];
+}
+
 export interface DepthDistillationStepResult {
   studentDepth: number;
   teacherDepth: number;
@@ -2777,6 +2869,54 @@ export interface SynopNativeAddon
     proposal: NativeTensorHandle,
     gateLogits: NativeTensorHandle,
     baseAlphaRaw: NativeTensorHandle,
+  ): NativeTensorHandle;
+  computeRadialSpatiotemporalAttn(
+    q: NativeTensorHandle,
+    k: NativeTensorHandle,
+    v: NativeTensorHandle,
+    frames: number,
+    spatialTokens: number,
+    baseBandWidth: number,
+    causalTemporal?: boolean | null,
+  ): NativeSparseAttnOutput;
+  computeSvg2SemanticBlockSparseAttn(
+    q: NativeTensorHandle,
+    k: NativeTensorHandle,
+    v: NativeTensorHandle,
+    numClusters: number,
+    topKClusters: number,
+    kmeansIters?: number | null,
+    causal?: boolean | null,
+  ): NativeSparseAttnOutput;
+  computeSageSmoothQuantAttn(
+    q: NativeTensorHandle,
+    k: NativeTensorHandle,
+    v: NativeTensorHandle,
+    blockSize?: number | null,
+    causal?: boolean | null,
+  ): NativeTensorHandle;
+  computeTdtTransducerForwardLoss(
+    tokenLogits: NativeTensorHandle,
+    durationLogits: NativeTensorHandle,
+    targets: number[][],
+    inputLengths: number[],
+    durations: number[],
+    blankId?: number | null,
+  ): number;
+  computeTdtGreedyDecode(
+    tokenLogits: NativeTensorHandle,
+    durationLogits: NativeTensorHandle,
+    durations: number[],
+    blankId?: number | null,
+    maxSymbolsPerStep?: number | null,
+  ): TdtGreedyDecodeResult;
+  computeFastDctActionEncode(
+    actions: NativeTensorHandle,
+    scale?: number | null,
+  ): NativeFastDctActionEncodeOutput;
+  computeFastDctActionDecode(
+    tokens: NativeTensorHandle,
+    scale?: number | null,
   ): NativeTensorHandle;
   computeCrossEntropyFwdBwd(
     logits: NativeTensorHandle,
@@ -3266,6 +3406,20 @@ export interface SynopNativeAddon
   ) => NativeUnaryLayerHandle;
   nnBuildHelmertBasis(n: number): Float32Array;
   nnDloopStageConfidence(probs: number[], metric?: string | null): number;
+  nnRtcBlendPrefixInpaint(
+    prevChunk: Float32Array,
+    proposedChunk: Float32Array,
+    horizon: number,
+    actionDim: number,
+    committedPrefixLen: number,
+    delaySteps: number,
+    softMaskDecay?: number | null,
+  ): Float32Array;
+  nnLatentCycleShiftFrames(
+    videoLatent: NativeTensorHandle,
+    shiftOffset: number,
+    inverse?: boolean | null,
+  ): NativeTensorHandle;
   NativeRaonHelmertRadialProjector: new (
     numBranches: number,
     eta?: number | null,
@@ -4001,6 +4155,29 @@ export interface SynopNativeAddon
     anchorLogits?: number[] | null,
     targetToken?: number | null,
   ): DepthDistillationStepResult;
+  frameworkMeanFlowStep(
+    uPred: number[],
+    vT: number[],
+    jvpDuDt: number[],
+    r: number,
+    t: number,
+    adaptiveP?: number | null,
+    adaptiveC?: number | null,
+    jvpClipNorm?: number | null,
+  ): MeanFlowStepResult;
+  frameworkShortcutScfmStep(
+    s2d: number[],
+    s1: number[],
+    s2: number[],
+    t: number,
+    stepSizeD: number,
+    sBase?: number[] | null,
+    vTrue?: number[] | null,
+    cumulativeTarget?: number[] | null,
+    scWeight?: number | null,
+    fmWeight?: number | null,
+    cumulativeWeight?: number | null,
+  ): NativeShortcutScfmStepResult;
   NativeInMemoryCheckpointStore: new () => NativeInMemoryCheckpointStoreHandle;
   NativeHistoryCallback: new () => NativeHistoryCallbackHandle;
   NativeCallbackChain: new () => NativeCallbackChainHandle;
@@ -4247,6 +4424,39 @@ export interface SynopNativeAddon
     klCoef?: number | null,
     klKind?: string | null,
   ): MaskedPolicyLossResult;
+  rlGrpoGuardRegulatedRatio(
+    groupLogRatios: number[],
+    targetStd?: number | null,
+    varianceEps?: number | null,
+    epsLow?: number | null,
+    epsHigh?: number | null,
+    centerLogRatios?: boolean | null,
+    alwaysNormalize?: boolean | null,
+  ): GrpoGuardRatioResult;
+  rlNegativeWerReward(referenceWords: string[], hypothesisWords: string[]): number;
+  rlReinflowStepLoss(
+    mu: number[][],
+    logSigma: number[][],
+    nextActions: number[][],
+    oldLogProb: number,
+    advantage: number,
+    refLogProb?: number | null,
+    clipLow?: number | null,
+    clipHigh?: number | null,
+    entropyCoef?: number | null,
+    klBeta?: number | null,
+    klKind?: string | null,
+    minLogSigma?: number | null,
+    maxLogSigma?: number | null,
+  ): ReinFlowStepResult;
+  rlFqlStep(
+    input: FqlStepInputObj,
+    gamma?: number | null,
+    alphaDistill?: number | null,
+    bcWeight?: number | null,
+    criticWeight?: number | null,
+    actorWeight?: number | null,
+  ): FqlStepResult;
   NativeUniformReplayBuffer: new (
     capacity: number,
     seed?: bigint | null,

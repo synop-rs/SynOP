@@ -9,20 +9,23 @@ use pyo3::types::PyDict;
 use synop_framework::distill::{
     audio_text_alignment_loss, depth_distillation_step, depth_ladder_schedule,
     dmd2_gan_critic_loss, dmd2_gan_generator_loss, dmd_regression_anchor_loss,
-    dmd_score_matching_grad, fake_score_denoising_loss, opd_divergence_loss, opd_hybrid_advantage,
-    refl_direct_reward_loss, scm_consistency_loss, video_temporal_consistency_loss,
-    DepthDistillationConfig, DepthDistillationMode, OpdDivergenceKind,
+    dmd_score_matching_grad, fake_score_denoising_loss, mean_flow_step, opd_divergence_loss,
+    opd_hybrid_advantage, refl_direct_reward_loss, scm_consistency_loss, shortcut_scfm_step,
+    video_temporal_consistency_loss, DepthDistillationConfig, DepthDistillationMode,
+    MeanFlowConfig, OpdDivergenceKind, ShortcutScfmConfig,
 };
 use synop_framework::alignment::{bradley_terry_reward_loss, diffusion_dpo_loss, dpo_loss, kto_loss, orpo_loss, DpoLossKind};
 use synop_framework::rl::{
     calibrated_decision_loss, cispo_loss_masked, cql_conservative_penalty, ddpo_flow_grpo_loss,
-    double_dqn_huber_loss, dreamer_lambda_returns, grpo_loss, gspo_loss_masked, iql_expectile_loss,
-    kl_divergence, monte_carlo_returns, n_step_td_targets, ppo_clip_loss, ppo_clip_loss_masked,
+    double_dqn_huber_loss, dreamer_lambda_returns, fql_step, grpo_guard_regulated_ratio, grpo_loss,
+    gspo_loss_masked, iql_expectile_loss, kl_divergence, monte_carlo_returns, n_step_td_targets,
+    negative_wer_reward, ppo_clip_loss, ppo_clip_loss_masked, reinflow_step_loss,
     rlcd_reward_from_outcome, rvq_multi_codebook_grpo_loss, sac_actor_loss, sac_alpha_loss,
     sac_critic_loss, td3_actor_loss, world_dynamics_kl_loss, Action, AlignmentSpan,
-    CalibratedDecisionObjective, DecisionTarget, EnvTransition, GaeEstimator, GrpoGroupNormalizer,
-    KlEstimator, PolicyLossOutput, PrioritizedReplayBuffer, ProperScoringRule, ReplayBuffer,
-    RlooEstimator, UniformReplayBuffer,
+    CalibratedDecisionObjective, DecisionTarget, EnvTransition, FlowQlearningConfig, FqlStepInput,
+    GaeEstimator, GrpoGroupNormalizer, GrpoGuardConfig, KlEstimator, PolicyLossOutput,
+    PrioritizedReplayBuffer, ProperScoringRule, ReinFlowConfig, ReplayBuffer, RlooEstimator,
+    UniformReplayBuffer,
 };
 use synop_framework::supervised::sft_masked_ce_loss;
 
@@ -1056,7 +1059,7 @@ fn py_gspo_loss_masked<'py>(
     if lens.is_empty() {
         return Err(PyValueError::new_err("seq_lens must be non-empty"));
     }
-    if lens.iter().any(|&l| l == 0) {
+    if lens.contains(&0) {
         return Err(PyValueError::new_err("seq_lens entries must be > 0"));
     }
     let total_len: usize = lens.iter().sum();
@@ -1177,6 +1180,200 @@ fn py_gspo_loss_masked<'py>(
     policy_loss_to_dict(py, merged)
 }
 
+#[pyfunction]
+#[pyo3(signature = (
+    group_log_ratios,
+    target_std=0.2,
+    variance_eps=1e-8,
+    eps_low=0.2,
+    eps_high=0.28,
+    center_log_ratios=false,
+    always_normalize=false,
+))]
+#[allow(clippy::too_many_arguments)]
+fn py_grpo_guard_regulated_ratio<'py>(
+    py: Python<'py>,
+    group_log_ratios: Vec<f64>,
+    target_std: f64,
+    variance_eps: f64,
+    eps_low: f64,
+    eps_high: f64,
+    center_log_ratios: bool,
+    always_normalize: bool,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cfg = GrpoGuardConfig {
+        target_std,
+        variance_eps,
+        eps_low,
+        eps_high,
+        center_log_ratios,
+        always_normalize,
+    };
+    let out = grpo_guard_regulated_ratio(&group_log_ratios, &cfg).map_err(to_py_err)?;
+    let d = PyDict::new(py);
+    d.set_item("raw_mean", out.raw_mean)?;
+    d.set_item("raw_std", out.raw_std)?;
+    d.set_item("normalization_scale", out.normalization_scale)?;
+    d.set_item("normalized_log_ratios", out.normalized_log_ratios)?;
+    d.set_item("unclipped_ratios", out.unclipped_ratios)?;
+    d.set_item("regulated_ratios", out.regulated_ratios)?;
+    d.set_item("clip_fraction", out.clip_fraction)?;
+    Ok(d)
+}
+
+#[pyfunction]
+fn py_negative_wer_reward(reference_words: Vec<String>, hypothesis_words: Vec<String>) -> f64 {
+    let ref_refs: Vec<&str> = reference_words.iter().map(String::as_str).collect();
+    let hyp_refs: Vec<&str> = hypothesis_words.iter().map(String::as_str).collect();
+    negative_wer_reward(&ref_refs, &hyp_refs)
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    mu,
+    log_sigma,
+    next_actions,
+    old_log_prob,
+    advantage,
+    ref_log_prob=None,
+    clip_low=0.2,
+    clip_high=0.2,
+    entropy_coef=0.01,
+    kl_beta=0.02,
+    kl_kind="k3",
+    min_log_sigma=-10.0,
+    max_log_sigma=2.0,
+))]
+#[allow(clippy::too_many_arguments)]
+fn py_reinflow_step_loss<'py>(
+    py: Python<'py>,
+    mu: Vec<Vec<f64>>,
+    log_sigma: Vec<Vec<f64>>,
+    next_actions: Vec<Vec<f64>>,
+    old_log_prob: f64,
+    advantage: f64,
+    ref_log_prob: Option<f64>,
+    clip_low: f64,
+    clip_high: f64,
+    entropy_coef: f64,
+    kl_beta: f64,
+    kl_kind: &str,
+    min_log_sigma: f64,
+    max_log_sigma: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let kl_estimator = parse_kl_kind(kl_kind)?;
+    let cfg = ReinFlowConfig {
+        clip_low,
+        clip_high,
+        entropy_coef,
+        kl_beta,
+        kl_estimator,
+        min_log_sigma,
+        max_log_sigma,
+        use_dr_grpo: false,
+    };
+    let mu_refs: Vec<&[f64]> = mu.iter().map(Vec::as_slice).collect();
+    let ls_refs: Vec<&[f64]> = log_sigma.iter().map(Vec::as_slice).collect();
+    let act_refs: Vec<&[f64]> = next_actions.iter().map(Vec::as_slice).collect();
+    let out = reinflow_step_loss(
+        &mu_refs,
+        &ls_refs,
+        &act_refs,
+        old_log_prob,
+        advantage,
+        ref_log_prob,
+        &cfg,
+    )
+    .map_err(to_py_err)?;
+    let d = PyDict::new(py);
+    d.set_item("total_log_prob", out.total_log_prob)?;
+    d.set_item("per_step_log_probs", out.per_step_log_probs)?;
+    d.set_item("importance_ratio", out.importance_ratio)?;
+    d.set_item("clipped", out.clipped)?;
+    d.set_item("policy_loss", out.policy_loss)?;
+    d.set_item("entropy", out.entropy)?;
+    d.set_item("kl_loss", out.kl_loss)?;
+    d.set_item("approx_kl", out.approx_kl)?;
+    d.set_item("total_loss", out.total_loss)?;
+    d.set_item("d_mu", out.d_mu)?;
+    d.set_item("d_log_sigma", out.d_log_sigma)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    v_pred,
+    a0_noise,
+    a1_data,
+    q_pred,
+    reward,
+    done,
+    next_target_q,
+    a_1step,
+    a_flow_sg,
+    q_1step,
+    d_q_da,
+    gamma=0.99,
+    alpha_distill=10.0,
+    bc_weight=1.0,
+    critic_weight=1.0,
+    actor_weight=1.0,
+))]
+#[allow(clippy::too_many_arguments)]
+fn py_fql_step<'py>(
+    py: Python<'py>,
+    v_pred: Vec<f64>,
+    a0_noise: Vec<f64>,
+    a1_data: Vec<f64>,
+    q_pred: f64,
+    reward: f64,
+    done: bool,
+    next_target_q: f64,
+    a_1step: Vec<f64>,
+    a_flow_sg: Vec<f64>,
+    q_1step: f64,
+    d_q_da: Vec<f64>,
+    gamma: f64,
+    alpha_distill: f64,
+    bc_weight: f64,
+    critic_weight: f64,
+    actor_weight: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cfg = FlowQlearningConfig {
+        gamma,
+        alpha_distill,
+        bc_weight,
+        critic_weight,
+        actor_weight,
+    };
+    let input = FqlStepInput {
+        v_pred: &v_pred,
+        a0_noise: &a0_noise,
+        a1_data: &a1_data,
+        q_pred,
+        reward,
+        done,
+        next_target_q,
+        a_1step: &a_1step,
+        a_flow_sg: &a_flow_sg,
+        q_1step,
+        d_q_da: &d_q_da,
+    };
+    let out = fql_step(&input, &cfg).map_err(to_py_err)?;
+    let d = PyDict::new(py);
+    d.set_item("bc_loss", out.bc_loss)?;
+    d.set_item("td_target", out.td_target)?;
+    d.set_item("td_error", out.td_error)?;
+    d.set_item("critic_loss", out.critic_loss)?;
+    d.set_item("distill_mse", out.distill_mse)?;
+    d.set_item("actor_loss", out.actor_loss)?;
+    d.set_item("total_loss", out.total_loss)?;
+    d.set_item("d_v_pred", out.d_v_pred)?;
+    d.set_item("d_q_pred", out.d_q_pred)?;
+    d.set_item("d_a_1step", out.d_a_1step)?;
+    Ok(d)
+}
+
 /// Registers pure RL bindings (`synop._core.rl`).
 pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "rl")?;
@@ -1207,6 +1404,10 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
     m.add_function(wrap_pyfunction!(py_ppo_clip_loss_masked, &m)?)?;
     m.add_function(wrap_pyfunction!(py_cispo_loss_masked, &m)?)?;
     m.add_function(wrap_pyfunction!(py_gspo_loss_masked, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_grpo_guard_regulated_ratio, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_negative_wer_reward, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_reinflow_step_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_fql_step, &m)?)?;
 
     for (alias, py_fn) in [
         ("monte_carlo_returns", "py_monte_carlo_returns"),
@@ -1230,6 +1431,10 @@ pub fn register_rl_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyRes
         ("ppo_clip_loss_masked", "py_ppo_clip_loss_masked"),
         ("cispo_loss_masked", "py_cispo_loss_masked"),
         ("gspo_loss_masked", "py_gspo_loss_masked"),
+        ("grpo_guard_regulated_ratio", "py_grpo_guard_regulated_ratio"),
+        ("negative_wer_reward", "py_negative_wer_reward"),
+        ("reinflow_step_loss", "py_reinflow_step_loss"),
+        ("fql_step", "py_fql_step"),
     ] {
         m.add(alias, m.getattr(py_fn)?)?;
     }
@@ -1376,6 +1581,102 @@ fn py_depth_distillation_step<'py>(
     Ok(d)
 }
 
+#[pyfunction]
+#[pyo3(signature = (u_pred, v_t, jvp_du_dt, r, t, adaptive_p=1.0, adaptive_c=1e-3, jvp_clip_norm=None))]
+#[allow(clippy::too_many_arguments)]
+fn py_mean_flow_step<'py>(
+    py: Python<'py>,
+    u_pred: Vec<f64>,
+    v_t: Vec<f64>,
+    jvp_du_dt: Vec<f64>,
+    r: f64,
+    t: f64,
+    adaptive_p: f64,
+    adaptive_c: f64,
+    jvp_clip_norm: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cfg = MeanFlowConfig {
+        adaptive_p,
+        adaptive_c,
+        jvp_clip_norm,
+    };
+    let out = mean_flow_step(&u_pred, &v_t, &jvp_du_dt, r, t, &cfg).map_err(to_py_err)?;
+    let d = PyDict::new(py);
+    d.set_item("r", out.r)?;
+    d.set_item("t", out.t)?;
+    d.set_item("interval_span", out.interval_span)?;
+    d.set_item("u_target", out.u_target)?;
+    d.set_item("adaptive_weight", out.adaptive_weight)?;
+    d.set_item("mse_loss", out.mse_loss)?;
+    d.set_item("loss", out.loss)?;
+    d.set_item("effective_potential_loss", out.effective_potential_loss)?;
+    d.set_item("one_step_nfe_residual", out.one_step_nfe_residual)?;
+    d.set_item("d_u_pred", out.d_u_pred)?;
+    Ok(d)
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    s_2d,
+    s_1,
+    s_2,
+    t,
+    step_size_d,
+    fm_anchor=None,
+    cumulative_target=None,
+    sc_weight=1.0,
+    fm_weight=0.25,
+    cumulative_weight=0.1,
+))]
+#[allow(clippy::too_many_arguments)]
+fn py_shortcut_scfm_step<'py>(
+    py: Python<'py>,
+    s_2d: Vec<f64>,
+    s_1: Vec<f64>,
+    s_2: Vec<f64>,
+    t: f64,
+    step_size_d: f64,
+    fm_anchor: Option<(Vec<f64>, Vec<f64>)>,
+    cumulative_target: Option<Vec<f64>>,
+    sc_weight: f64,
+    fm_weight: f64,
+    cumulative_weight: f64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cfg = ShortcutScfmConfig {
+        sc_weight,
+        fm_weight,
+        cumulative_weight,
+    };
+    let fm_ref = fm_anchor
+        .as_ref()
+        .map(|(s_base, v_true)| (s_base.as_slice(), v_true.as_slice()));
+    let out = shortcut_scfm_step(
+        &s_2d,
+        &s_1,
+        &s_2,
+        t,
+        step_size_d,
+        fm_ref,
+        cumulative_target.as_deref(),
+        &cfg,
+    )
+    .map_err(to_py_err)?;
+    let d = PyDict::new(py);
+    d.set_item("t", out.t)?;
+    d.set_item("step_size_d", out.step_size_d)?;
+    d.set_item("s_target", out.s_target)?;
+    d.set_item("sc_loss", out.sc_loss)?;
+    d.set_item("fm_loss", out.fm_loss)?;
+    d.set_item("cumulative_loss", out.cumulative_loss)?;
+    d.set_item("total_loss", out.total_loss)?;
+    d.set_item("d_s_2d", out.d_s_2d)?;
+    match out.d_s_base {
+        Some(g) => d.set_item("d_s_base", g)?,
+        None => d.set_item("d_s_base", py.None())?,
+    }
+    Ok(d)
+}
+
 /// Registers knowledge/diffusion/video/audio distillation bindings (`synop._core.distill`).
 pub fn register_distill_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> PyResult<()> {
     let m = PyModule::new(py, "distill")?;
@@ -1392,6 +1693,8 @@ pub fn register_distill_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(py_audio_text_alignment_loss, &m)?)?;
     m.add_function(wrap_pyfunction!(py_depth_ladder_schedule, &m)?)?;
     m.add_function(wrap_pyfunction!(py_depth_distillation_step, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_mean_flow_step, &m)?)?;
+    m.add_function(wrap_pyfunction!(py_shortcut_scfm_step, &m)?)?;
     for (alias, py_fn) in [
         ("opd_divergence_loss", "py_opd_divergence_loss"),
         ("opd_hybrid_advantage", "py_opd_hybrid_advantage"),
@@ -1406,6 +1709,8 @@ pub fn register_distill_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
         ("audio_text_alignment_loss", "py_audio_text_alignment_loss"),
         ("depth_ladder_schedule", "py_depth_ladder_schedule"),
         ("depth_distillation_step", "py_depth_distillation_step"),
+        ("mean_flow_step", "py_mean_flow_step"),
+        ("shortcut_scfm_step", "py_shortcut_scfm_step"),
     ] {
         m.add(alias, m.getattr(py_fn)?)?;
     }

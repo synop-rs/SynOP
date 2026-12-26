@@ -269,4 +269,82 @@ func main() {
 	}
 	fmt.Printf("8. DepthDistillation(Ladder %d<-%d): totalLoss=%.5f kl=%.5f selfSpecAccept=%.4f top1Match=%v grad0=%.5f\n",
 		ddRes.StudentDepth, ddRes.TeacherDepth, ddRes.TotalLoss, ddRes.KLLoss, ddRes.SelfSpecAcceptProb, ddRes.TeacherStudentTop1Match, ddGrads[0])
+
+	// 9. Multimodal Frontier & Physical AI Primitives (Radial, FAST DCT, RTC, MeanFlow, GRPO-Guard, -WER, FQL)
+	mfQ, err := synop.NewTensorFromFloat32(fillWave(1*2*8*4, 1.0, 0.0, 0.5), []int64{1, 2, 8, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(mfQ): %v", err)
+	}
+	defer mfQ.Close()
+	mfK, err := synop.NewTensorFromFloat32(fillWave(1*2*8*4, 2.0, 0.0, 0.5), []int64{1, 2, 8, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(mfK): %v", err)
+	}
+	defer mfK.Close()
+	mfV, err := synop.NewTensorFromFloat32(fillWave(1*2*8*4, 3.0, 0.0, 0.5), []int64{1, 2, 8, 4})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(mfV): %v", err)
+	}
+	defer mfV.Close()
+	radOut, radDensity, err := synop.RadialSpatiotemporalAttn(mfQ, mfK, mfV, 2, 4, 2, true)
+	if err != nil {
+		log.Fatalf("RadialSpatiotemporalAttn: %v", err)
+	}
+	defer radOut.Close()
+
+	actChunk, err := synop.NewTensorFromFloat32(fillWave(1*4*2, 4.0, 0.0, 0.8), []int64{1, 4, 2})
+	if err != nil {
+		log.Fatalf("NewTensorFromFloat32(actChunk): %v", err)
+	}
+	defer actChunk.Close()
+	dctTokens, _, err := synop.FastDctActionEncode(actChunk, 50.0, false)
+	if err != nil {
+		log.Fatalf("FastDctActionEncode: %v", err)
+	}
+	defer dctTokens.Close()
+	dctRec, err := synop.FastDctActionDecode(dctTokens, 50.0)
+	if err != nil {
+		log.Fatalf("FastDctActionDecode: %v", err)
+	}
+	defer dctRec.Close()
+
+	rtcBlended, err := synop.RtcBlendPrefixInpaint(
+		[]float32{1, 1, 2, 2, 3, 3, 4, 4},
+		[]float32{10, 10, 20, 20, 30, 30, 40, 40},
+		4, 2, 1, 2, 2.0,
+	)
+	if err != nil {
+		log.Fatalf("RtcBlendPrefixInpaint: %v", err)
+	}
+	mfRes, err := synop.MeanFlowStep(
+		[]float64{0.6, -0.4, 1.1},
+		[]float64{1.0, -0.1, 0.8},
+		[]float64{0.2, 0.3, -0.5},
+		0.25, 0.75, 1.0, 1e-2, nil,
+	)
+	if err != nil {
+		log.Fatalf("MeanFlowStep: %v", err)
+	}
+	guardRes, err := synop.GrpoGuardRegulatedRatio([]float64{-2.0, -0.5, 0.5, 2.0}, nil)
+	if err != nil {
+		log.Fatalf("GrpoGuardRegulatedRatio: %v", err)
+	}
+	werReward, err := synop.NegativeWerReward([]string{"hello", "synop"}, []string{"hello", "world"})
+	if err != nil {
+		log.Fatalf("NegativeWerReward: %v", err)
+	}
+	fqlRes, err := synop.FqlStep(
+		[]float64{0.6, -0.2},
+		[]float64{0.1, 0.2},
+		[]float64{0.8, -0.1},
+		[]float64{0.5, 0.0},
+		[]float64{0.7, -0.1},
+		[]float64{0.3, -0.4},
+		1.5, 1.0, false, 2.0, 1.8, nil,
+	)
+	if err != nil {
+		log.Fatalf("FqlStep: %v", err)
+	}
+	fmt.Printf("9. Multimodal Frontier: radialDensity=%.3f rtcMid=%.2f meanFlowLoss=%.4f guardScale=%.3f negWER=%.2f fqlTotal=%.4f\n",
+		radDensity, rtcBlended[2], mfRes.Loss, guardRes.NormalizationScale, werReward, fqlRes.TotalLoss)
 }

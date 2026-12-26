@@ -5,10 +5,13 @@
 //! - [`transforms`][]: `VisionTransforms` (crop/flip/jitter/normalize/Mixup/CutMix)
 //! - [`blocks`]: `ConvNeXtBlock`, `SwinTransformerBlock`, `VitVisionBlock`, `MbConvBlock`,
 //!   `SqueezeExcite2d`, `LayerScale2d`, `PatchEmbed2d`, `FeaturePyramidNetwork`
+//! - [`multimodal_routers`]: `VisualResolutionRouter` (InternVL3.5 ViR),
+//!   `HierarchicalVideoCompressor` (InternVideo HiCo), `Vjepa3dPredictorBlock` (V-JEPA 2-AC)
 
 #![forbid(unsafe_code)]
 
 pub mod blocks;
+pub mod multimodal_routers;
 pub mod ops;
 pub mod transforms;
 
@@ -73,6 +76,10 @@ pub(crate) fn parallel_chunks_mut_ctx<T: Send, F>(
 pub use blocks::{
     ConvNeXtBlock, FeaturePyramidNetwork, LayerScale2d, MbConvBlock, PatchEmbed2d,
     SqueezeExcite2d, SwinTransformerBlock, VitVisionBlock,
+};
+pub use multimodal_routers::{
+    HiCoCompressionStats, HierarchicalVideoCompressor, VisualResolutionRouter, VisualRoutingOutput,
+    Vjepa3dPredictorBlock,
 };
 pub use ops::{
     box_iou_matrix, box_iou_matrix_tensor, cyclic_shift_2d, cyclic_shift_2d_tensor,

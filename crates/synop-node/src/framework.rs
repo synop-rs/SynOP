@@ -12,10 +12,11 @@ use napi_derive::napi;
 use synop_framework::distill::OpdDivergenceKind;
 use synop_framework::{
     clip_grad_norm_l2 as rust_clip_grad_norm_l2, depth_distillation_step, depth_ladder_schedule,
-    Callback, CallbackAction, CallbackChain, CheckpointMeta, CheckpointPort, CheckpointSnapshot,
-    DepthDistillationConfig, DepthDistillationMode, DiagnosticsCallback,
-    DiagnosticsCallbackConfig, FrameworkError, GradAccumController, HistoryCallback,
-    InMemoryCheckpointStore, MetricMap, StepSummary, TrainConfig, TrainEvent, TrainRunSummary,
+    mean_flow_step, shortcut_scfm_step, Callback, CallbackAction, CallbackChain, CheckpointMeta,
+    CheckpointPort, CheckpointSnapshot, DepthDistillationConfig, DepthDistillationMode,
+    DiagnosticsCallback, DiagnosticsCallbackConfig, FrameworkError, GradAccumController,
+    HistoryCallback, InMemoryCheckpointStore, MeanFlowConfig, MetricMap, ShortcutScfmConfig,
+    StepSummary, TrainConfig, TrainEvent, TrainRunSummary,
 };
 
 fn fw_err(e: FrameworkError) -> Error {
@@ -773,5 +774,131 @@ pub fn framework_depth_distillation_step(
         teacher_student_top1_match: out.teacher_student_top1_match,
         self_spec_accept_prob: out.self_spec_accept_prob,
         d_student_logits: out.d_student_logits,
+    })
+}
+
+// ============================================================================
+// MeanFlow & Shortcut/SCFM Diffusion/Flow Velocity Distillation
+// ============================================================================
+
+#[napi(object)]
+pub struct MeanFlowStepResult {
+    pub r: f64,
+    pub t: f64,
+    pub interval_span: f64,
+    pub u_target: Vec<f64>,
+    pub adaptive_weight: f64,
+    pub mse_loss: f64,
+    pub loss: f64,
+    pub effective_potential_loss: f64,
+    pub one_step_nfe_residual: f64,
+    #[napi(js_name = "dUPred")]
+    pub d_u_pred: Vec<f64>,
+}
+
+/// Evaluates the exact MeanFlow average-velocity loss and analytical gradient `dUPred`
+/// over continuous interval `[r, t]` (`0 <= r <= t <= 1`).
+#[napi(js_name = "frameworkMeanFlowStep")]
+#[allow(clippy::too_many_arguments)]
+pub fn framework_mean_flow_step(
+    u_pred: Vec<f64>,
+    v_t: Vec<f64>,
+    jvp_du_dt: Vec<f64>,
+    r: f64,
+    t: f64,
+    adaptive_p: Option<f64>,
+    adaptive_c: Option<f64>,
+    jvp_clip_norm: Option<f64>,
+) -> Result<MeanFlowStepResult> {
+    let defaults = MeanFlowConfig::default();
+    let cfg = MeanFlowConfig {
+        adaptive_p: adaptive_p.unwrap_or(defaults.adaptive_p),
+        adaptive_c: adaptive_c.unwrap_or(defaults.adaptive_c),
+        jvp_clip_norm,
+    };
+    let out = mean_flow_step(&u_pred, &v_t, &jvp_du_dt, r, t, &cfg).map_err(fw_err)?;
+    Ok(MeanFlowStepResult {
+        r: out.r,
+        t: out.t,
+        interval_span: out.interval_span,
+        u_target: out.u_target,
+        adaptive_weight: out.adaptive_weight,
+        mse_loss: out.mse_loss,
+        loss: out.loss,
+        effective_potential_loss: out.effective_potential_loss,
+        one_step_nfe_residual: out.one_step_nfe_residual,
+        d_u_pred: out.d_u_pred,
+    })
+}
+
+#[napi(object)]
+pub struct ShortcutScfmStepResult {
+    pub t: f64,
+    pub step_size_d: f64,
+    pub s_target: Vec<f64>,
+    pub sc_loss: f64,
+    pub fm_loss: f64,
+    pub cumulative_loss: f64,
+    pub total_loss: f64,
+    #[napi(js_name = "dS2d")]
+    pub d_s_2d: Vec<f64>,
+    #[napi(js_name = "dSBase")]
+    pub d_s_base: Option<Vec<f64>>,
+}
+
+/// Evaluates one Shortcut Models / Self-Consistent Flow Matching (SCFM) distillation step
+/// with exact analytical gradients `dS2d` (and optional `dSBase`).
+#[napi(js_name = "frameworkShortcutScfmStep")]
+#[allow(clippy::too_many_arguments)]
+pub fn framework_shortcut_scfm_step(
+    s_2d: Vec<f64>,
+    s_1: Vec<f64>,
+    s_2: Vec<f64>,
+    t: f64,
+    step_size_d: f64,
+    s_base: Option<Vec<f64>>,
+    v_true: Option<Vec<f64>>,
+    cumulative_target: Option<Vec<f64>>,
+    sc_weight: Option<f64>,
+    fm_weight: Option<f64>,
+    cumulative_weight: Option<f64>,
+) -> Result<ShortcutScfmStepResult> {
+    let fm_anchor = match (&s_base, &v_true) {
+        (Some(sb), Some(vt)) => Some((sb.as_slice(), vt.as_slice())),
+        (None, None) => None,
+        _ => {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "shortcutScfmStep requires both sBase and vTrue when providing fmAnchor",
+            ));
+        }
+    };
+    let defaults = ShortcutScfmConfig::default();
+    let cfg = ShortcutScfmConfig {
+        sc_weight: sc_weight.unwrap_or(defaults.sc_weight),
+        fm_weight: fm_weight.unwrap_or(defaults.fm_weight),
+        cumulative_weight: cumulative_weight.unwrap_or(defaults.cumulative_weight),
+    };
+    let out = shortcut_scfm_step(
+        &s_2d,
+        &s_1,
+        &s_2,
+        t,
+        step_size_d,
+        fm_anchor,
+        cumulative_target.as_deref(),
+        &cfg,
+    )
+    .map_err(fw_err)?;
+    Ok(ShortcutScfmStepResult {
+        t: out.t,
+        step_size_d: out.step_size_d,
+        s_target: out.s_target,
+        sc_loss: out.sc_loss,
+        fm_loss: out.fm_loss,
+        cumulative_loss: out.cumulative_loss,
+        total_loss: out.total_loss,
+        d_s_2d: out.d_s_2d,
+        d_s_base: out.d_s_base,
     })
 }

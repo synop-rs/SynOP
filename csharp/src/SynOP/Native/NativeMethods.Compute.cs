@@ -1465,6 +1465,92 @@ namespace SynOP.Native
         );
 
         // ============================================================================
+        // 10h. Multimodal Frontier Ops: Radial Attention, SVG2, SageAttention,
+        //      TDT Transducer Loss/Decode & FAST DCT Action Codec
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_radial_spatiotemporal_attn(
+            IntPtr q,
+            IntPtr k,
+            IntPtr v,
+            nuint frames,
+            nuint spatialTokens,
+            nuint baseBandWidth,
+            byte causalTemporal,
+            IntPtr* outTensor,
+            float* outDensityOrNull
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_svg2_semantic_block_sparse_attn(
+            IntPtr q,
+            IntPtr k,
+            IntPtr v,
+            nuint numClusters,
+            nuint topKClusters,
+            nuint kmeansIters,
+            byte causal,
+            IntPtr* outTensor,
+            float* outDensityOrNull
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_sage_smooth_quant_attn(
+            IntPtr q,
+            IntPtr k,
+            IntPtr v,
+            nuint blockSize,
+            byte causal,
+            IntPtr* outTensor
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_tdt_transducer_forward_loss(
+            IntPtr tokenLogits,
+            IntPtr durationLogits,
+            uint* targetsFlat,
+            nuint targetsFlatLen,
+            nuint* targetLengths,
+            nuint* inputLengths,
+            nuint batchSize,
+            nuint* durations,
+            nuint numDurations,
+            uint blankId,
+            float* outLoss
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_tdt_greedy_decode(
+            IntPtr tokenLogits,
+            IntPtr durationLogits,
+            nuint* durations,
+            nuint numDurations,
+            uint blankId,
+            nuint maxSymbolsPerStep,
+            uint* outTokens,
+            nuint* outTimestampsOrNull,
+            nuint outCap,
+            nuint* outLen,
+            nuint* outFramesSkippedOrNull
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_fast_dct_action_encode(
+            IntPtr actions,
+            float scale,
+            IntPtr* outTokensI32,
+            IntPtr* outCoeffsF32OrNull
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_fast_dct_action_decode(
+            IntPtr tokens,
+            float scale,
+            IntPtr* outActions
+        );
+
+        // ============================================================================
         // 11. Kernel Catalog & 331/331 Parity Witness
         // ============================================================================
 

@@ -85,6 +85,31 @@ int main(void) {
         assert(dd_res.student_depth == 1u && dd_res.teacher_depth == 2u);
     }
 
+    /* 6. Phase 4B-1: Multimodal / Looped Diffusion / Physical AI C99 ABI */
+    assert(sizeof(SynopMeanFlowResult) == 64);
+    assert(sizeof(SynopShortcutScfmResult) == 48);
+    assert(sizeof(SynopGrpoGuardConfig) == 40);
+    assert(sizeof(SynopGrpoGuardResult) == 32);
+    assert(sizeof(SynopReinFlowConfig) == 56);
+    assert(sizeof(SynopReinFlowResult) == 64);
+    assert(sizeof(SynopFqlConfig) == 40);
+    assert(sizeof(SynopFqlResult) == 64);
+    {
+        const float prev[6] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f};
+        const float prop[6] = {10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f};
+        float blended[6] = {0};
+        assert(synop_rtc_blend_prefix_inpaint(prev, prop, 3, 2, 1, 1, 2.0f, blended, 6) ==
+               SYNOP_OK);
+        assert(blended[0] == prev[0] && blended[1] == prev[1]);
+        assert(blended[4] == prop[4] && blended[5] == prop[5]);
+
+        const char* ref_w[2] = {"hello", "world"};
+        const char* hyp_w[2] = {"hello", "synop"};
+        double wer_rew = 0.0;
+        assert(synop_negative_wer_reward(ref_w, 2, hyp_w, 2, &wer_rew) == SYNOP_OK);
+        assert(fabs(wer_rew - (-0.5)) < 1e-12);
+    }
+
     printf("[C99 pedantic smoke] PASS (ABI=0x%08x, ops=%u)\n",
            synop_abi_version(), synop_core_op_count());
     return 0;

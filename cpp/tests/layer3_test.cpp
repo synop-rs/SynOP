@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #include "synop/synop.hpp"
@@ -238,7 +239,57 @@ static void test_nn() {
         REQUIRE_NEAR(s_prod.value(), 0.9 * 0.8 * 0.5, 1e-5);
     }
 
-    std::printf("[PASS] synop::nn (188/188 pub use + DLoop confidence)\n");
+    // Phase 4B-1: RTC prefix-inpaint chunk stitching & LatentCycleShiftSchedule frame cycling
+    {
+        float dummy_out[4] = {0.0f};
+        REQUIRE(
+            synop_rtc_blend_prefix_inpaint(nullptr, dummy_out, 2, 2, 1, 1, 2.0f, dummy_out, 4) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        REQUIRE(
+            synop_rtc_blend_prefix_inpaint(dummy_out, dummy_out, 2, 2, 1, 1, 0.0f, dummy_out, 4) ==
+            SYNOP_ERR_INVALID_ARG
+        );
+
+        const size_t horizon = 6;
+        const size_t action_dim = 2;
+        std::vector<float> prev(horizon * action_dim);
+        std::vector<float> prop(horizon * action_dim);
+        for (size_t i = 0; i < prev.size(); ++i) {
+            prev[i] = 1.0f + static_cast<float>(i);
+            prop[i] = 100.0f + static_cast<float>(i);
+        }
+        auto stitched = nn::rtc_blend_prefix_inpaint(prev, prop, horizon, action_dim, 2, 2, 2.0f);
+        REQUIRE(stitched.has_value() && stitched.value().size() == prev.size());
+        // Bit-identical committed prefix [0..2) and clean suffix [4..6)
+        REQUIRE(std::memcmp(stitched.value().data(), prev.data(), 4 * sizeof(float)) == 0);
+        REQUIRE(std::memcmp(stitched.value().data() + 8, prop.data() + 8, 4 * sizeof(float)) == 0);
+        // Smooth transition steps [2..4) strictly between prev and prop
+        REQUIRE(stitched.value()[4] > prev[4] && stitched.value()[4] < prop[4]);
+        REQUIRE(stitched.value()[6] > stitched.value()[4] && stitched.value()[6] < prop[6]);
+
+        // LatentCycleShiftSchedule shift / unshift bit-exact round-trip
+        SynopTensorHandle* null_out = nullptr;
+        REQUIRE(synop_latent_cycle_shift_frames(nullptr, 1, 0u, &null_out) == SYNOP_ERR_NULL_POINTER);
+        const int64_t vid_dims[4] = {1, 4, 2, 2};
+        std::vector<float> vid_data(16);
+        for (size_t i = 0; i < vid_data.size(); ++i) {
+            vid_data[i] = static_cast<float>(i) * 0.5f - 3.25f;
+        }
+        auto t_vid = Tensor::from_f32_finite(vid_data, vid_dims);
+        REQUIRE(t_vid.has_value());
+        auto t_sh = nn::latent_cycle_shift_frames(t_vid.value(), 3, false);
+        REQUIRE(t_sh.has_value());
+        auto t_un = nn::latent_cycle_unshift_frames(t_sh.value(), 3);
+        REQUIRE(t_un.has_value());
+        auto sh_vec = t_sh.value().to_vec_f32();
+        auto un_vec = t_un.value().to_vec_f32();
+        REQUIRE(sh_vec.has_value() && un_vec.has_value());
+        REQUIRE(std::memcmp(sh_vec.value().data(), vid_data.data() + 12, 4 * sizeof(float)) == 0);
+        REQUIRE(std::memcmp(un_vec.value().data(), vid_data.data(), 16 * sizeof(float)) == 0);
+    }
+
+    std::printf("[PASS] synop::nn (188/188 pub use + DLoop + RTC + LatentCycleShift)\n");
 }
 
 static void test_vision() {

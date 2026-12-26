@@ -194,4 +194,20 @@ public final class ComputeOutputs {
             TensorBridge.closeQuietly(qweight, scales, qzeros);
         }
     }
+
+    public record SparseAttnOutput(Tensor output, float density) implements AutoCloseable {
+        @Override
+        public void close() {
+            TensorBridge.closeQuietly(output);
+        }
+    }
+
+    public record TdtDecodeOutput(int[] tokens, long[] timestamps, long framesSkipped) {}
+
+    public record FastDctEncodeOutput(Tensor tokensI32, Tensor coeffsF32) implements AutoCloseable {
+        @Override
+        public void close() {
+            TensorBridge.closeQuietly(tokensI32, coeffsF32);
+        }
+    }
 }

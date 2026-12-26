@@ -135,6 +135,7 @@ impl PyJacobianLens {
         spectrum_to_dict(py, &rep)
     }
 
+    #[allow(clippy::type_complexity)]
     fn analyze_dynamical_isometry<'py>(
         &self,
         py: Python<'py>,

@@ -39,7 +39,7 @@ impl PyPolicyBackend {
         let compute_log_probs_fn = require_callable_member(obj, "compute_log_probs", "policy")?;
         let apply_step_fn = require_callable_member(obj, "apply_step", "policy")?;
         let apply_step_accepts_max_grad_norm =
-            callable_max_positional_args(py, apply_step_fn.bind(py)).map_or(true, |n| n >= 4);
+            callable_max_positional_args(py, apply_step_fn.bind(py)).is_none_or(|n| n >= 4);
         let compute_values_fn = optional_callable_member(obj, "compute_values");
         let snapshot_params_fn = optional_callable_member(obj, "snapshot_params");
         Ok(Self {

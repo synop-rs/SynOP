@@ -1,9 +1,9 @@
 # 08 — Polyglot Native Interop & Game / Mobile Engines
 
 :::tldr
-- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, 24 live post-training/RL trainers, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one zero-dependency native core.
+- **Goal** | Run SynOP's pure-Rust compute, safety, diagnostics, **31 live post-training/RL trainers**, 6-domain multimodal/looped-diffusion/ASR/video/physical-AI primitives, calibrated decisions, looped-model/DLoop primitives, and transpiler across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#/Unity, Java 23/Kotlin, Go**) and 4 game/mobile engines from one zero-dependency native core.
 - **Order** | Understand the 7-language zero-dependency ABI firewall -> verify the zero-dependency matrix -> follow the `synop-xtask` SSOT codegen loop -> integrate your language or engine playbook -> run the 7-gate polyglot CI suite.
-- **Guarantee** | 20 `ZERO_EXT` core crates, 0 NumPy, 0 runtime npm packages, 0 external C/C++ libs, 0 NuGet packages, 0 runtime JARs, 0 external Go modules, **1,842** C99 symbols, **185** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
+- **Guarantee** | 20 `ZERO_EXT` core crates, 0 NumPy, 0 runtime npm packages, 0 external C/C++ libs, 0 NuGet packages, 0 runtime JARs, 0 external Go modules, **1,857** C99 symbols, **193** size-locked PODs, and a `dlclose`-safe 1032B TLS `PanicFirewall`.
 :::
 
 ## 1. 7-Language Zero-Dependency Polyglot ABI Topology
@@ -18,7 +18,7 @@ flowchart LR
         DIRECT["Direct Rust Crate API<br/>0 External Crates"]:::safe
         PYB["PyO3 0.23 + maturin<br/>0 NumPy / 0 Torch"]
         NAPIB["Pure C Node-API v9<br/>0 Runtime npm Deps"]
-        FFIB["libsynop_ffi (C99 ABI)<br/>1,842 Symbols · 185 PODs<br/>PanicFirewall 1032B TLS"]:::safe
+        FFIB["libsynop_ffi (C99 ABI)<br/>1,857 Symbols · 193 PODs<br/>PanicFirewall 1032B TLS"]:::safe
     end
 
     subgraph HOSTS["7 Zero-Dependency Host Languages"]
@@ -61,12 +61,12 @@ Every C99 entry point in `crates/synop-ffi` enforces three hard ABI contracts so
 
 :::cards
 @card [ZERO-PANIC] `PanicFirewall` (`firewall.rs`)
-All 1,842 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
+All 1,857 C99 symbols execute inside `ffi_guard(...)` (`std::panic::catch_unwind(AssertUnwindSafe(...))`), mapping every failure or panic to fixed-width `SynopStatus` (`uint32_t`: `0..6` or `255`).
 
 @card [DLCLOSE-SAFE] 1032B `!needs_drop` TLS `ErrorSlot`
 Error details live in a `#[repr(C)]` `Copy` struct (`code: u32`, `len: u32`, `msg: [u8; 1024]`) with no TLS destructor—safe for UE5 hot-reload and Unity Editor domain reload via `dlclose`/`FreeLibrary`.
 
-@card [4-LAYER LOCK] 185 Size-Verified PODs
+@card [4-LAYER LOCK] 193 Size-Verified PODs
 Every `#[repr(C)]` POD is compile/test-asserted simultaneously in Rust (`size_of`), C99/C++20 (`SYNOP_STATIC_ASSERT`), C# (`Unsafe.SizeOf`), and Java 23 Panama (`MemoryLayout.byteSize`), and consumed directly by Go cgo via `cpp/include/synop/synop_c*.h`.
 :::
 
@@ -77,7 +77,7 @@ Every host binding is verified directly from its build manifest to require **zer
 | Host Language | Manifest / Source of Truth | External Runtime Dependencies | Native Transport & Safety Contract | Runnable Example |
 | :--- | :--- | :---: | :--- | :--- |
 | **Rust 1.85+** | `Cargo.toml` + `crates/*/Cargo.toml` | **0 (`ZERO_EXT` across 20 core/FFI/xtask crates)** | Direct Rust API (`pyo3` optional only under `--features python`) | [`examples/looped_quant_decision_dloop.rs`](https://github.com/synop-rs/SynOP/blob/main/examples/looped_quant_decision_dloop.rs) |
-| **Python 3.11+** | `pyproject.toml` | **0 (0 NumPy · 0 PyTorch · 0 SciPy)** | `PyO3 0.23` + `maturin`; 33-DType `tolist()` to built-in `list` | [`examples/python/05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) |
+| **Python 3.11+** | `pyproject.toml` | **0 (0 NumPy · 0 PyTorch · 0 SciPy)** | `PyO3 0.23` + `maturin`; 33-DType `tolist()` to built-in `list` | [`examples/python/multimodal_6domains_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/multimodal_6domains_quickstart.py) · [`05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py) |
 | **TypeScript / Node 20+** | `ts/package.json` | **0 runtime `dependencies`** | Pure C Node-API v9 (`synop_node.node`), TC39 `using`, zero V8 headers | [`examples/typescript/looped_decision_dloop.ts`](https://github.com/synop-rs/SynOP/blob/main/examples/typescript/looped_decision_dloop.ts) |
 | **C99 & C++20** | `cpp/CMakeLists.txt` | **0 external C/C++ libs** (`libsynop_ffi` + `-lm` only) | Pure ISO C99 (`-pedantic`) + header-only C++20 (`-fno-exceptions -fno-rtti`) | [`examples/cpp/c99_quickstart.c`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/c99_quickstart.c) · [`cpp20_quant_decision_dloop.cpp`](https://github.com/synop-rs/SynOP/blob/main/examples/cpp/cpp20_quant_decision_dloop.cpp) |
 | **C# / .NET 8 / Unity** | `csharp/src/SynOP/SynOP.csproj` | **0 NuGet packages** | `netstandard2.1;net8.0` P/Invoke, `Span<T>`, `IDisposable`, IL2CPP `__Internal` | [`examples/csharp/Program.cs`](https://github.com/synop-rs/SynOP/blob/main/examples/csharp/Program.cs) |
@@ -553,22 +553,36 @@ func main() {
 - [13 — Go 1.22+ cgo Interop Blueprint](../architecture/13-go-cgo-interop.md)
 - [Concept — Calibrated System-1 Decisions & RLCD](../concepts/calibrated-decisions-and-rlcd.md)
 - [Concept — Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md)
+- [Concept — Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](../concepts/multimodal-looped-diffusion-and-physical-ai.md)
+
+### 6-Domain Multimodal, Looped Diffusion & Physical AI Polyglot Surface (15 Symbols · 8 Fixed-Layout PODs · 7-Language Parity)
+
+All 15 cross-domain primitives are exposed in `libsynop_ffi` (`synop_c_compute.h`, `synop_c_nn.h`, `synop_c_rl.h`) with **100% native wrapper parity across all 7 host languages** (Rust, Python zero-NumPy, TypeScript Node-API v9, C99/C++20, C#/.NET 8, Java 23 Panama FFM, and Go 1.22+ cgo):
+
+| Domain | Canonical Symbols (`synop_*` C99 ABI) | 7-Language Wrapper Modules |
+| :--- | :--- | :--- |
+| **Video & Diffusion Attn (L1)** | `radial_spatiotemporal_attn`, `svg2_semantic_block_sparse_attn`, `sage_smooth_quant_attn` | `synop_compute` · `synop.compute` · `compute.*` · `synop::compute` · `SynopCompute` · `Compute` · `synop.*` |
+| **Streaming ASR TDT (L1)** | `tdt_transducer_forward_loss`, `tdt_greedy_decode` | `synop_compute` · `synop.compute` · `compute.*` · `synop::compute` · `SynopCompute` · `Compute` · `synop.*` |
+| **Robotics FAST DCT Codec (L1)** | `fast_dct_action_encode`, `fast_dct_action_decode` | `synop_compute` · `synop.compute` · `compute.*` · `synop::compute` · `SynopCompute` · `Compute` · `synop.*` |
+| **RTC & Looped Video (L3)** | `rtc_blend_prefix_inpaint`, `latent_cycle_shift_frames` | `synop_nn` · `synop.nn` · `nn.*` · `synop::nn` · `NnUtils` · `Nn` · `synop.*` |
+| **Flow Distillation (L6 `distill::`)** | `mean_flow_step` (`SynopMeanFlowResult` 64B), `shortcut_scfm_step` (`SynopShortcutScfmResult` 48B) | `synop_framework::distill` · `synop.distill` · `framework.*` · `synop::rl` · `RlOps` · `Rl` · `synop.*` |
+| **Multimodal & Robotics RL (L6 `rl::`)** | `grpo_guard_regulated_ratio` (`40B`/`32B`), `negative_wer_reward`, `reinflow_step_loss` (`56B`/`64B`), `fql_step` (`40B`/`64B`) | `synop_framework::rl` · `synop.rl` · `rl.*` · `synop::rl` · `RlOps` · `Rl` · `synop.*` |
 
 ---
 
 ## 5. Deep Reference
 
-:::details Complete 7-Language & 4-Engine Parity Matrix (1,842 Symbols, 185 PODs)
+:::details Complete 7-Language & 4-Engine Parity Matrix (1,857 Symbols, 193 PODs)
 | Language / Platform | Binding Crate / Directory | ABI / Transport | Symbols / PODs | Live Post-Training / RL | Diagnostics & Translate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API (20 `ZERO_EXT`) | 24 / 24 (12 RL + 12 SFT/Align/Distill incl. `DepthDistillationTrainer`) | Full |
-| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Zero-NumPy 18-crate + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + masked/RLCD/DepthDistill ops | Full + Jupyter HTML + AST Rewriter |
-| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + masked/RLCD/DepthDistill ops | Full (22 Translate N-API ops) |
-| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,842 / 1,842** · **185 / 185** PODs | 20 C99 callback trainers + masked/RLCD/DepthDistill ops | Full (20 Translate C99 ops) |
-| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,842 / 1,842** + `USynopVecEnvComponent` | 20 C99 callback trainers + masked/RLCD/DepthDistill ops | Full |
-| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | C99 P/Invoke + `Unsafe.SizeOf` POD locks + GDP/DLoop/LastLoop/DepthDistill | 20 IL2CPP callback trainers | Full (`SynopTranslationHub`) |
-| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | Panama FFM + `StructLayout` POD locks + GDP/DLoop/LastLoop/DepthDistill | 20 `upcallStub` trainers | Full (`SynopTranslate`) |
-| **Go (Server / CLI)** | `go/` (`github.com/synop-rs/SynOP/go`, `go/synop`) | Go 1.22+ `cgo` over `libsynop_ffi` + `synop_c*.h` | **187** Go API symbols covering **101** verified C99 FFI symbols (`defer Close()`, Safety, Quant/FP8/GDP/AdaLN, DLoop, LastLoop KV, Decision) | Masked surrogates + RLCD + Elastic Depth Distillation | Full 20-op `synop-translate` Hub |
+| **Rust** | `synop` + 21 crates | Direct Rust API | Native 22-crate API (20 `ZERO_EXT`) | 31 / 31 (15 RL + 11 Distill + 4 Align + 1 SFT) | Full |
+| **Python** | `src/python/` + `python/synop/` | `PyO3 0.23` + `maturin` | Zero-NumPy 18-crate + all 15 6-domain ops + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + 6-domain Distill/RL + masked/RLCD/DepthDistill ops | Full + Jupyter HTML + AST Rewriter |
+| **TypeScript / JS** | `crates/synop-node` + `ts/` | Pure C Node-API v9 (`napi-rs`) | Full 18-crate + `Symbol.dispose` + all 15 6-domain ops + GDP/AdaLN/DLoop/LastLoop/DepthDistill + Decision/RLCD | 20 callback trainers + 6-domain Distill/RL + masked/RLCD/DepthDistill ops | Full (22 Translate N-API ops) |
+| **C99 & C++20** | `crates/synop-ffi` + `cpp/` | Pure C99 `libsynop_ffi` | **1,857 / 1,857** · **193 / 193** PODs | 20 C99 callback trainers + 6-domain Distill/RL + masked/RLCD/DepthDistill ops | Full (20 Translate C99 ops) |
+| **Unreal Engine 5.3+** | `unreal/Plugins/SynOP/` | C++20 `-fno-exceptions -fno-rtti` + UHT split | **1,857 / 1,857** + `USynopVecEnvComponent` | 20 C99 callback trainers + 6-domain Distill/RL + masked/RLCD/DepthDistill ops | Full |
+| **C# / .NET / Unity** | `csharp/` + `unity/Packages/com.synop.runtime/` | P/Invoke (`netstandard2.1` + `net8.0`, IL2CPP `__Internal`) | C99 P/Invoke (`1,857` ABI) + `Unsafe.SizeOf` POD locks + all 15 6-domain ops + GDP/DLoop/LastLoop/DepthDistill | 20 IL2CPP callback trainers + 6-domain Distill/RL ops | Full (`SynopTranslationHub`) |
+| **Java 23 (Desktop/Server)** | `jvm/synop-java` | JDK 23 Panama FFM (`MethodHandle` + `Linker.upcallStub`) | Panama FFM (`1,857` ABI) + `StructLayout` POD locks + all 15 6-domain ops + GDP/DLoop/LastLoop/DepthDistill | 20 `upcallStub` trainers + 6-domain Distill/RL ops | Full (`SynopTranslate`) |
+| **Go (Server / CLI)** | `go/` (`github.com/synop-rs/SynOP/go`, `go/synop`) | Go 1.22+ `cgo` over `libsynop_ffi` + `synop_c*.h` | **220** Go API symbols covering **116** verified C99 FFI symbols (`defer Close()`, Safety, Quant/FP8/GDP/AdaLN, all 15 6-domain ops, DLoop, LastLoop KV, Decision) | 6-domain Distill/RL + Masked surrogates + RLCD + Elastic Depth Distillation | Full 20-op `synop-translate` Hub |
 | **Android (Java 17 / Kotlin)** | `jvm/synop-jni` + `jvm/synop-android` | C99 JNI + `DirectByteBuffer` + `JavaVM` `GlobalRef` | **74 / 74** JNI parity + AAR | `SyncVecEnv` live bridge | Core + KMP Fallback |
 | **Kotlin Multiplatform & iOS** | `jvm/synop-kmp` + `ios/` | KMP `commonMain`/`jvmMain`/`androidMain`/`iosMain` + `cinterop` | Unified KMP API + `SynOPFFI.xcframework` | Unified KMP API | Full (`SynopTranslateKmp`) |
 :::
@@ -589,12 +603,12 @@ Thread-local inspection symbols: `SynopStatus synop_last_error_code(void)`, `con
 | `SYNOP_ERR_RL` | `6` | RL trainer, rollout buffer, or env callback failure | Check callback return code & env dimensions |
 | `SYNOP_ERR_PANIC` | `255` | Rust panic trapped at the `PanicFirewall` boundary | Log bug report; host process stays alive |
 
-### 4-Layer POD Size Locks (185 Structs)
+### 4-Layer POD Size Locks (193 Structs)
 
 | Verification Layer | Exact Mechanism | Sample Locked POD Sizes |
 | :--- | :--- | :--- |
 | **Rust (`crates/synop-ffi`)** | `const _: () = assert!(core::mem::size_of::<T>() == N);` | `SynopNumericStatusInfo` = `12B` · `ErrorSlot` = `1032B` |
-| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopServeCalibrationMetrics` = `56B` · `SynopRlCalibratedLossResult` = `80B` · `SynopDepthDistillationResult` = `56B` |
+| **C99 / C++20 (`cpp/include/synop/`)** | `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)` | `SynopServeCalibrationMetrics` = `56B` · `SynopDepthDistillationResult` = `56B` · `SynopMeanFlowResult` = `64B` · `SynopShortcutScfmResult` = `48B` · `SynopGrpoGuardConfig` = `40B` · `SynopGrpoGuardResult` = `32B` · `SynopReinFlowConfig` = `56B` · `SynopReinFlowResult` = `64B` · `SynopFqlConfig` = `40B` · `SynopFqlResult` = `64B` |
 | **C# / Unity (`csharp/tests/SynOP.Tests/`)** | `Unsafe.SizeOf<T>()` assertions (`netstandard2.1` + `net8.0`) | `SynopEquivalenceReport` = `48B` (1:1 C99 ABI lock) |
 | **Java 23 Panama (`jvm/synop-java/`)** | `MemoryLayout.byteSize()` assertions | `StructLayout` sizes verified against C99 headers |
 

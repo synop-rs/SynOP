@@ -81,6 +81,65 @@ def depth_distillation_step(
     )
 
 
+def mean_flow_step(
+    u_pred: Sequence[float],
+    v_t: Sequence[float],
+    jvp_du_dt: Sequence[float],
+    r: float,
+    t: float,
+    *,
+    adaptive_p: float = 1.0,
+    adaptive_c: float = 1e-3,
+    jvp_clip_norm: float | None = None,
+) -> dict[str, Any]:
+    """Evaluates one MeanFlow average-velocity distillation step over `[r, t]` with exact analytical gradients."""
+    clip_norm = None if jvp_clip_norm is None else float(jvp_clip_norm)
+    return _distill_core.mean_flow_step(
+        [float(v) for v in u_pred],
+        [float(v) for v in v_t],
+        [float(v) for v in jvp_du_dt],
+        float(r),
+        float(t),
+        adaptive_p=float(adaptive_p),
+        adaptive_c=float(adaptive_c),
+        jvp_clip_norm=clip_norm,
+    )
+
+
+def shortcut_scfm_step(
+    s_2d: Sequence[float],
+    s_1: Sequence[float],
+    s_2: Sequence[float],
+    t: float,
+    step_size_d: float,
+    *,
+    fm_anchor: tuple[Sequence[float], Sequence[float]] | None = None,
+    cumulative_target: Sequence[float] | None = None,
+    sc_weight: float = 1.0,
+    fm_weight: float = 0.25,
+    cumulative_weight: float = 0.1,
+) -> dict[str, Any]:
+    """Evaluates one Shortcut / SCFM self-consistency velocity distillation step with exact analytical gradients."""
+    anchor_pair = (
+        None
+        if fm_anchor is None
+        else ([float(v) for v in fm_anchor[0]], [float(v) for v in fm_anchor[1]])
+    )
+    cum_tgt = None if cumulative_target is None else [float(v) for v in cumulative_target]
+    return _distill_core.shortcut_scfm_step(
+        [float(v) for v in s_2d],
+        [float(v) for v in s_1],
+        [float(v) for v in s_2],
+        float(t),
+        float(step_size_d),
+        fm_anchor=anchor_pair,
+        cumulative_target=cum_tgt,
+        sc_weight=float(sc_weight),
+        fm_weight=float(fm_weight),
+        cumulative_weight=float(cumulative_weight),
+    )
+
+
 @runtime_checkable
 class TeacherPolicy(Protocol):
     """Open Python SPI for frozen teacher scoring in OPD / GKD / cross-modal distillation."""
@@ -192,6 +251,8 @@ __all__ = [
     "audio_text_alignment_loss",
     "depth_ladder_schedule",
     "depth_distillation_step",
+    "mean_flow_step",
+    "shortcut_scfm_step",
     "OpdStepRunner",
     "DmdStepRunner",
 ]

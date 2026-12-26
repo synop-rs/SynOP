@@ -137,9 +137,11 @@ pub(super) fn analyze_hessian_matrix<'py>(
     let ctx = cpu_ctx()?;
     let op = DenseLinearOperator::new(to_l2(hessian_matrix), true, false)
         .map_err(|e| PyValueError::new_err(format!("{e:?}")))?;
-    let mut probe = HessianSpectrumProbe::default();
-    probe.trace_samples = trace_samples;
-    probe.seed = seed;
+    let probe = HessianSpectrumProbe {
+        trace_samples,
+        seed,
+        ..Default::default()
+    };
     let rep = probe.analyze(&ctx, &op, top_k).map_err(inspect_err)?;
     let d = PyDict::new(py);
     d.set_item("top_eigenvalues", rep.top_eigenvalues)?;

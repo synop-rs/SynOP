@@ -174,13 +174,25 @@ See the dedicated concept guide: [Calibrated System-1 Decisions & RLCD](../conce
 
 ### Looped KV Allocation & Hardware-Aware TPS Acceleration (`synop-serve::exec::cross_loop`)
 
-For weight-tied looped / recurrent-depth backbones (and external `SynOP-Serve` architectures such as NVIDIA Nemotron Dory 2.0 `dory2`), Layer 5 provides model-agnostic recurrent KV and scheduling primitives:
+For weight-tied looped / recurrent-depth backbones (and external `SynOP-Serve` architectures such as NVIDIA Nemotron Dory 2.0 `dory2` or `Intern-S2-Mobius`), Layer 5 provides model-agnostic recurrent KV and scheduling primitives:
 
 - **Dual Recurrent KV Policy (`RecurrentKvCacheMode`) & Per-Layer Rewind**: `PerLoop` (`effective_loop_slots(K) = max(K, 1)`) allocates independent KV slots per recurrent pass, whereas `LastLoop` (`effective_loop_slots(K) = 1`) pins attention KV VRAM to $O(1)$ in `max_loops` by calling `ComposableKvCache::rewind_layer_sequence(&ctx, seq_id, layer_idx, new_len)` on intermediate loops.
 - **L2 Persistence Planning (`LoopedL2ResidencyPlanner` & `GpuL2HardwareProfile`)**: Plans whole-block L2 pinning, 1–2 layer micro-loop L2 pinning, or HBM-bound cross-loop + self-speculation across H100 (`50 MiB`), RTX 4090 (`72 MiB`), RTX 5090 / RTX 6000 Ada (`96 MiB`), Blackwell B200 (`126 MiB`), or live L0 HAL probes (`from_hal_capabilities`), binding active CUDA streams via `LoopedL2Plan::try_pin_buffer` → `Option<StreamL2PinGuard>`.
 - **Batching, Wavefront Folding & Roofline**: `CrossLoopBatchScheduler` + `DynamicHaltingCompactor` (ACT + Engram early-skip), `ContinuousDepthBatcher` (loop-step slot refill at `loop = 0`), `LoopFoldPlanner` (causal diagonal `(t, k)` waves compressing $T \cdot K \to T + K - 1$), `LoopCacheCycleBatcher` (nearest-matching recurrent KV cycle alignment for `Draft` + `Verify`), and `LoopedTpsRooflineEstimator`.
 
 See the dedicated concept guide: [Looped Models & DLoop Acceleration](../concepts/looped-models-and-dloop-acceleration.md).
+
+### Multimodal Streaming, Video, ASR & Physical AI Runtimes (`synop-serve::exec::multimodal_runtime`)
+
+Under strict `INV-5` isolation (zero training loops, zero optimizers, zero model-family branches), `synop-serve::exec::multimodal_runtime` provides six composable runtimes spanning video generation, diffusion step-caching, decoupled vision prefill, streaming ASR, and 200 Hz asynchronous robotics control:
+
+- **Constant-Budget Rolling Video KV (`RollingVideoKvCache` & `FramePackContextCompressor`)**: Combines hierarchical geometric token compression (`FramePackConfig::tokens_at_level`, `pack_middle_frames`) with per-frame noise tracking (`VideoFrameSlot`, `update_frame_noise` for Diffusion Forcing), atomic interactive rollback (`rewind_to_frame`), and `RollingVideoContextStats` to hold video context memory at $O(1)$ across arbitrary rollout durations.
+- **Diffusion Feature Caching (`DiffusionStepCacheRuntime` & `DiffusionCachePolicy`)**: Integrates TeaCache relative-L1 embedding drift gating with `TaylorSeerForecaster` finite-difference extrapolation across denoising timesteps while publishing hit/skip rates via `DiffusionCacheTelemetry`.
+- **Decoupled Vision-Language Prefill (`DecoupledVisionPrefillPipeline`, DvD)**: Separates asynchronous vision encoding (`VisionEncodeTicket`) from LLM prefill/decode queues (`DvDTelemetry`) so high-resolution multimodal encoders never stall autoregressive text decode batches.
+- **Unified Offline/Streaming Speech Controller (`UnifiedAsrStreamController` & `AsrStreamSession`)**: Runs one acoustic checkpoint across offline and low-latency streaming modes (`AsrExecutionMode`), coordinating `AcousticFrame` ingestion, `AsrVadState` voice activity tracking, frame-skipping `TdtEmittedToken` emissions, CoW barge-in rollback, and `AsrControllerTelemetry`.
+- **Asynchronous Dual-System Robotics & RTC Runtime (`AsyncDualSystemCoordinator`)**: Decouples low-frequency System 2 VLM planning (`System2LatentPlan` epoch & `max_stale_ms` deadline checks) from high-frequency 50–200 Hz System 1 action chunking (`RtcChunkConfig`, `DualSystemTickOutput`), enforcing `GATE-07` `F32` CoW safety bounds (`ActionSafetySpec`: joint limits, max slew-rate delta, and NaN e-stop) with `DualSystemTelemetry`.
+
+See the dedicated concept guide: [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](../concepts/multimodal-looped-diffusion-and-physical-ai.md).
 
 ---
 

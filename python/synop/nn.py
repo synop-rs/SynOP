@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Sequence as _Sequence
+from typing import TYPE_CHECKING, Sequence as _Sequence
 
 from synop._core import nn as _nn
+
+if TYPE_CHECKING:
+    from synop._core import Tensor
 from synop._nn_module import (
     GELU,
     Linear,
@@ -86,6 +89,42 @@ def dloop_stage_confidence(
     Supports `metric` in `('sum_log_prob', 'mean_log_prob', 'product_prob')`.
     """
     return float(_nn.dloop_stage_confidence([float(p) for p in probs], metric=metric))
+
+
+def rtc_blend_prefix_inpaint(
+    prev_chunk: _Sequence[float],
+    proposed_chunk: _Sequence[float],
+    horizon: int,
+    action_dim: int,
+    committed_prefix_len: int,
+    delay_steps: int,
+    soft_mask_decay: float = 2.0,
+) -> list[float]:
+    """Real-Time Chunking (RTC) prefix-preserving action chunk stitching with exponential soft-mask blending."""
+    return list(
+        _nn.rtc_blend_prefix_inpaint(
+            [float(v) for v in prev_chunk],
+            [float(v) for v in proposed_chunk],
+            int(horizon),
+            int(action_dim),
+            int(committed_prefix_len),
+            int(delay_steps),
+            soft_mask_decay=float(soft_mask_decay),
+        )
+    )
+
+
+def latent_cycle_shift_frames(
+    video_latent: Tensor,
+    shift_offset: int,
+    inverse: bool = False,
+) -> Tensor:
+    """Circularly shifts (or unshifts when `inverse=True`) a 4D `[B, F, S, D]` video latent along frame axis `F`."""
+    return _nn.latent_cycle_shift_frames(
+        video_latent,
+        int(shift_offset),
+        inverse=bool(inverse),
+    )
 
 # GNN
 GraphBatch = _nn.GraphBatch
@@ -195,7 +234,7 @@ __all__ = [
     "EngramMemoryBlock", "HNetBlock", "Fno2dBlock", "TttLinearBlock",
     "NoiseFlowScheduler", "ConditionedDiTBlock", "DiscreteDiffusionScheduler",
     "MtpModuleChain", "DFlashBlockDiffusionDrafter", "DSparkConfidenceDrafter",
-    "dloop_stage_confidence",
+    "dloop_stage_confidence", "rtc_blend_prefix_inpaint", "latent_cycle_shift_frames",
     "GraphBatch", "GcnConv", "GatV2Conv", "GraphSageConv", "GinConv",
     "GraphTransformerGpsBlock",
     "LifNeuron", "PlifNeuron", "AlifNeuron", "AelifNeuron", "IzhikevichNeuron",

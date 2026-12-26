@@ -634,6 +634,208 @@ public final class NativeRl {
     public static final VarHandle VH_DD_TEACHER_STUDENT_TOP1_MATCH =
             DEPTH_DISTILLATION_RESULT_LAYOUT.varHandle(PathElement.groupElement("teacher_student_top1_match"));
 
+    /** {@code SynopMeanFlowResult}: 64 bytes, align 8. */
+    public static final StructLayout MEAN_FLOW_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("r"),
+            ValueLayout.JAVA_DOUBLE.withName("t"),
+            ValueLayout.JAVA_DOUBLE.withName("interval_span"),
+            ValueLayout.JAVA_DOUBLE.withName("adaptive_weight"),
+            ValueLayout.JAVA_DOUBLE.withName("mse_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("loss"),
+            ValueLayout.JAVA_DOUBLE.withName("effective_potential_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("one_step_nfe_residual")
+    );
+
+    public static final VarHandle VH_MF_R =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("r"));
+    public static final VarHandle VH_MF_T =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("t"));
+    public static final VarHandle VH_MF_INTERVAL_SPAN =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("interval_span"));
+    public static final VarHandle VH_MF_ADAPTIVE_WEIGHT =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("adaptive_weight"));
+    public static final VarHandle VH_MF_MSE_LOSS =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("mse_loss"));
+    public static final VarHandle VH_MF_LOSS =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("loss"));
+    public static final VarHandle VH_MF_EFFECTIVE_POTENTIAL_LOSS =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("effective_potential_loss"));
+    public static final VarHandle VH_MF_ONE_STEP_NFE_RESIDUAL =
+            MEAN_FLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("one_step_nfe_residual"));
+
+    /** {@code SynopShortcutScfmResult}: 48 bytes, align 8. */
+    public static final StructLayout SHORTCUT_SCFM_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("t"),
+            ValueLayout.JAVA_DOUBLE.withName("step_size_d"),
+            ValueLayout.JAVA_DOUBLE.withName("sc_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("fm_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("cumulative_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("total_loss")
+    );
+
+    public static final VarHandle VH_SCFM_T =
+            SHORTCUT_SCFM_RESULT_LAYOUT.varHandle(PathElement.groupElement("t"));
+    public static final VarHandle VH_SCFM_STEP_SIZE_D =
+            SHORTCUT_SCFM_RESULT_LAYOUT.varHandle(PathElement.groupElement("step_size_d"));
+    public static final VarHandle VH_SCFM_SC_LOSS =
+            SHORTCUT_SCFM_RESULT_LAYOUT.varHandle(PathElement.groupElement("sc_loss"));
+    public static final VarHandle VH_SCFM_FM_LOSS =
+            SHORTCUT_SCFM_RESULT_LAYOUT.varHandle(PathElement.groupElement("fm_loss"));
+    public static final VarHandle VH_SCFM_CUMULATIVE_LOSS =
+            SHORTCUT_SCFM_RESULT_LAYOUT.varHandle(PathElement.groupElement("cumulative_loss"));
+    public static final VarHandle VH_SCFM_TOTAL_LOSS =
+            SHORTCUT_SCFM_RESULT_LAYOUT.varHandle(PathElement.groupElement("total_loss"));
+
+    /** {@code SynopGrpoGuardConfig}: 40 bytes, align 8. */
+    public static final StructLayout GRPO_GUARD_CONFIG_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("target_std"),
+            ValueLayout.JAVA_DOUBLE.withName("variance_eps"),
+            ValueLayout.JAVA_DOUBLE.withName("eps_low"),
+            ValueLayout.JAVA_DOUBLE.withName("eps_high"),
+            ValueLayout.JAVA_BYTE.withName("center_log_ratios"),
+            ValueLayout.JAVA_BYTE.withName("always_normalize"),
+            MemoryLayout.paddingLayout(6)
+    );
+
+    public static final VarHandle VH_GG_CFG_TARGET_STD =
+            GRPO_GUARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("target_std"));
+    public static final VarHandle VH_GG_CFG_VARIANCE_EPS =
+            GRPO_GUARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("variance_eps"));
+    public static final VarHandle VH_GG_CFG_EPS_LOW =
+            GRPO_GUARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("eps_low"));
+    public static final VarHandle VH_GG_CFG_EPS_HIGH =
+            GRPO_GUARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("eps_high"));
+    public static final VarHandle VH_GG_CFG_CENTER_LOG_RATIOS =
+            GRPO_GUARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("center_log_ratios"));
+    public static final VarHandle VH_GG_CFG_ALWAYS_NORMALIZE =
+            GRPO_GUARD_CONFIG_LAYOUT.varHandle(PathElement.groupElement("always_normalize"));
+
+    /** {@code SynopGrpoGuardResult}: 32 bytes, align 8. */
+    public static final StructLayout GRPO_GUARD_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("raw_mean"),
+            ValueLayout.JAVA_DOUBLE.withName("raw_std"),
+            ValueLayout.JAVA_DOUBLE.withName("normalization_scale"),
+            ValueLayout.JAVA_DOUBLE.withName("clip_fraction")
+    );
+
+    public static final VarHandle VH_GG_RAW_MEAN =
+            GRPO_GUARD_RESULT_LAYOUT.varHandle(PathElement.groupElement("raw_mean"));
+    public static final VarHandle VH_GG_RAW_STD =
+            GRPO_GUARD_RESULT_LAYOUT.varHandle(PathElement.groupElement("raw_std"));
+    public static final VarHandle VH_GG_NORMALIZATION_SCALE =
+            GRPO_GUARD_RESULT_LAYOUT.varHandle(PathElement.groupElement("normalization_scale"));
+    public static final VarHandle VH_GG_CLIP_FRACTION =
+            GRPO_GUARD_RESULT_LAYOUT.varHandle(PathElement.groupElement("clip_fraction"));
+
+    /** {@code SynopReinFlowConfig}: 56 bytes, align 8. */
+    public static final StructLayout REINFLOW_CONFIG_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("clip_low"),
+            ValueLayout.JAVA_DOUBLE.withName("clip_high"),
+            ValueLayout.JAVA_DOUBLE.withName("entropy_coef"),
+            ValueLayout.JAVA_DOUBLE.withName("kl_beta"),
+            ValueLayout.JAVA_DOUBLE.withName("min_log_sigma"),
+            ValueLayout.JAVA_DOUBLE.withName("max_log_sigma"),
+            ValueLayout.JAVA_INT.withName("kl_kind"),
+            ValueLayout.JAVA_BYTE.withName("use_dr_grpo"),
+            MemoryLayout.paddingLayout(3)
+    );
+
+    public static final VarHandle VH_RF_CFG_CLIP_LOW =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("clip_low"));
+    public static final VarHandle VH_RF_CFG_CLIP_HIGH =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("clip_high"));
+    public static final VarHandle VH_RF_CFG_ENTROPY_COEF =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("entropy_coef"));
+    public static final VarHandle VH_RF_CFG_KL_BETA =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("kl_beta"));
+    public static final VarHandle VH_RF_CFG_MIN_LOG_SIGMA =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("min_log_sigma"));
+    public static final VarHandle VH_RF_CFG_MAX_LOG_SIGMA =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("max_log_sigma"));
+    public static final VarHandle VH_RF_CFG_KL_KIND =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("kl_kind"));
+    public static final VarHandle VH_RF_CFG_USE_DR_GRPO =
+            REINFLOW_CONFIG_LAYOUT.varHandle(PathElement.groupElement("use_dr_grpo"));
+
+    /** {@code SynopReinFlowResult}: 64 bytes, align 8. */
+    public static final StructLayout REINFLOW_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("total_log_prob"),
+            ValueLayout.JAVA_DOUBLE.withName("importance_ratio"),
+            ValueLayout.JAVA_DOUBLE.withName("policy_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("entropy"),
+            ValueLayout.JAVA_DOUBLE.withName("kl_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("approx_kl"),
+            ValueLayout.JAVA_DOUBLE.withName("total_loss"),
+            ValueLayout.JAVA_BYTE.withName("clipped"),
+            MemoryLayout.paddingLayout(7)
+    );
+
+    public static final VarHandle VH_RF_TOTAL_LOG_PROB =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("total_log_prob"));
+    public static final VarHandle VH_RF_IMPORTANCE_RATIO =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("importance_ratio"));
+    public static final VarHandle VH_RF_POLICY_LOSS =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("policy_loss"));
+    public static final VarHandle VH_RF_ENTROPY =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("entropy"));
+    public static final VarHandle VH_RF_KL_LOSS =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("kl_loss"));
+    public static final VarHandle VH_RF_APPROX_KL =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("approx_kl"));
+    public static final VarHandle VH_RF_TOTAL_LOSS =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("total_loss"));
+    public static final VarHandle VH_RF_CLIPPED =
+            REINFLOW_RESULT_LAYOUT.varHandle(PathElement.groupElement("clipped"));
+
+    /** {@code SynopFqlConfig}: 40 bytes, align 8. */
+    public static final StructLayout FQL_CONFIG_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("gamma"),
+            ValueLayout.JAVA_DOUBLE.withName("alpha_distill"),
+            ValueLayout.JAVA_DOUBLE.withName("bc_weight"),
+            ValueLayout.JAVA_DOUBLE.withName("critic_weight"),
+            ValueLayout.JAVA_DOUBLE.withName("actor_weight")
+    );
+
+    public static final VarHandle VH_FQL_CFG_GAMMA =
+            FQL_CONFIG_LAYOUT.varHandle(PathElement.groupElement("gamma"));
+    public static final VarHandle VH_FQL_CFG_ALPHA_DISTILL =
+            FQL_CONFIG_LAYOUT.varHandle(PathElement.groupElement("alpha_distill"));
+    public static final VarHandle VH_FQL_CFG_BC_WEIGHT =
+            FQL_CONFIG_LAYOUT.varHandle(PathElement.groupElement("bc_weight"));
+    public static final VarHandle VH_FQL_CFG_CRITIC_WEIGHT =
+            FQL_CONFIG_LAYOUT.varHandle(PathElement.groupElement("critic_weight"));
+    public static final VarHandle VH_FQL_CFG_ACTOR_WEIGHT =
+            FQL_CONFIG_LAYOUT.varHandle(PathElement.groupElement("actor_weight"));
+
+    /** {@code SynopFqlResult}: 64 bytes, align 8. */
+    public static final StructLayout FQL_RESULT_LAYOUT = MemoryLayout.structLayout(
+            ValueLayout.JAVA_DOUBLE.withName("bc_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("td_target"),
+            ValueLayout.JAVA_DOUBLE.withName("td_error"),
+            ValueLayout.JAVA_DOUBLE.withName("critic_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("distill_mse"),
+            ValueLayout.JAVA_DOUBLE.withName("actor_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("total_loss"),
+            ValueLayout.JAVA_DOUBLE.withName("d_q_pred")
+    );
+
+    public static final VarHandle VH_FQL_BC_LOSS =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("bc_loss"));
+    public static final VarHandle VH_FQL_TD_TARGET =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("td_target"));
+    public static final VarHandle VH_FQL_TD_ERROR =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("td_error"));
+    public static final VarHandle VH_FQL_CRITIC_LOSS =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("critic_loss"));
+    public static final VarHandle VH_FQL_DISTILL_MSE =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("distill_mse"));
+    public static final VarHandle VH_FQL_ACTOR_LOSS =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("actor_loss"));
+    public static final VarHandle VH_FQL_TOTAL_LOSS =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("total_loss"));
+    public static final VarHandle VH_FQL_D_Q_PRED =
+            FQL_RESULT_LAYOUT.varHandle(PathElement.groupElement("d_q_pred"));
+
     // =========================================================================
     // Shared Descriptors
     // =========================================================================
@@ -1710,6 +1912,111 @@ public final class NativeRl {
                     ValueLayout.JAVA_DOUBLE,
                     ValueLayout.JAVA_DOUBLE,
                     ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
+    // 13. Multimodal & Physical AI Distillation / RL Primitives (6 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_MEAN_FLOW_STEP = SynopNativeLib.downcall(
+            "synop_mean_flow_step",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SHORTCUT_SCFM_STEP = SynopNativeLib.downcall(
+            "synop_shortcut_scfm_step",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_GRPO_GUARD_REGULATED_RATIO = SynopNativeLib.downcall(
+            "synop_grpo_guard_regulated_ratio",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_NEGATIVE_WER_REWARD = SynopNativeLib.downcall(
+            "synop_negative_wer_reward",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_REINFLOW_STEP_LOSS = SynopNativeLib.downcall(
+            "synop_reinflow_step_loss",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_FQL_STEP = SynopNativeLib.downcall(
+            "synop_fql_step",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.JAVA_DOUBLE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS,
                     ValueLayout.ADDRESS));
 }

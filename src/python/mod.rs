@@ -51,9 +51,8 @@ pub(crate) fn cpu_ctx() -> PyResult<Arc<ComputeContext>> {
 
 static GLOBAL_ALLOW_TF32: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-static DEV_CTXS: OnceLock<
-    std::sync::Mutex<std::collections::BTreeMap<(u32, u32), Arc<ComputeContext>>>,
-> = OnceLock::new();
+type DeviceCtxMap = std::collections::BTreeMap<(u32, u32), Arc<ComputeContext>>;
+static DEV_CTXS: OnceLock<std::sync::Mutex<DeviceCtxMap>> = OnceLock::new();
 
 pub(crate) fn device_ctx(handle: synop_opschema::DeviceHandle) -> PyResult<Arc<ComputeContext>> {
     if handle.kind == synop_opschema::DeviceKind::CPU && handle.id.0 == 0 {
@@ -405,7 +404,7 @@ impl PyTensor {
             )));
         }
         let ctx = ctx_for_py_device(device)?;
-        let bytes: Vec<u8> = data.into_iter().map(|b| u8::from(b)).collect();
+        let bytes: Vec<u8> = data.into_iter().map(u8::from).collect();
         let t = DenseTensor::from_raw_bytes(
             &ctx,
             &shape,
@@ -2100,7 +2099,7 @@ impl PyTensor {
         let mvals = mask.inner.to_f32_vec(&mctx).map_err(|e| PyRuntimeError::new_err(format!("masked_select mask: {e:?}")))?;
         let selected: Vec<f32> = vals
             .into_iter()
-            .zip(mvals.into_iter())
+            .zip(mvals)
             .filter_map(|(v, m)| if m != 0.0 { Some(v) } else { None })
             .collect();
         let n = selected.len() as i64;
@@ -3987,6 +3986,7 @@ fn get_allow_tf32() -> bool {
 /// Native PyO3 extension module loaded as `synop._core`.
 #[pyfunction]
 #[pyo3(signature = (go, q, k, v, score_mod="causal", window_size=0, scale=None, softcap=0.0, alibi_slopes=None))]
+#[allow(clippy::too_many_arguments)]
 fn flex_attention_bwd(
     go: &PyTensor,
     q: &PyTensor,

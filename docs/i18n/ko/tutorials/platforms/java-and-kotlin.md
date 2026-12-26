@@ -38,6 +38,7 @@ JVM 백엔드 서비스와 Kotlin Multiplatform(KMP) 앱에서 Rust 네이티브
 | **NAVER DLoop · `PerLoop`/`LastLoop` KV** | `Nn.dloopStageConfidence` (`NnEnums.DLoopConfidenceMetric`), `Serve.recurrentKvEffectiveSlots` (`RecurrentKvCacheMode.PER_LOOP \| LAST_LOOP`) | 추측 신뢰도 게이팅, 1-슬롯 `LastLoop` KV 정책 |
 | **보정 의사결정 · 에스컬레이션** | `Serve.fitTemperatureNewton`, `Serve.scoreDecisionCandidates`, `Serve.computeCalibrationMetrics`, `Serve.evaluateEscalationGate` | Newton 온도 보정, ECE/MCE/Brier/NLL, System-1/2 게이트 |
 | **RLCD · 탄력적 깊이 증류 · RL** | `Rl.calibratedDecisionLoss`, `Rl.rlcdReward`, `Rl.ppoClipLossMasked`, `Rl.cispoLossMasked`, `Rl.gspoLossMasked`, `Rl.distillDepthStep`, 20개 `Linker.upcallStub` 트레이너 | 적정 점수 규칙 RLCD 손실·보상, Ladder/TopTeacher 탄력적 깊이 증류 |
+| **6대 멀티모달 · 루프 디퓨전 · ASR · 피지컬 AI (15심볼)** | `Compute.{radialSpatiotemporalAttn, svg2SemanticBlockSparseAttn, sageSmoothQuantAttn, tdtTransducerForwardLoss, tdtGreedyDecode, fastDctActionEncode, fastDctActionDecode}`, `Nn.{rtcBlendPrefixInpaint, latentCycleShiftFrames}`, `Rl.{meanFlowStep, shortcutScfmStep, grpoGuardRegulatedRatio, negativeWerReward, reinFlowStepLoss, fqlStep}` | 비디오 희소·Sage 어텐션, TDT ASR·`-WER`, FAST DCT·RTC, MeanFlow/SCFM/GRPO-Guard/ReinFlow/FQL (0 JAR) |
 | **중앙 허브 트랜스파일러 · 수학 엔진** | `SynopTranslate.supportedDialectsJson`, `SynopTranslate.symbolThroughHubJson`, `NativeMathEngines.SYNOP_ALGEBRA_SO3_EXP_MAP` | 20개 C99 심볼 중앙 허브 패리티 및 리 군·기하·해석 연산 |
 
 ---
@@ -164,4 +165,5 @@ public final class SynopQuickstart {
 - [Android 통합 가이드](android.html)
 - [iOS / macOS 통합 가이드](ios.html)
 - [08 — 다중 언어 네이티브 연동 및 게임·모바일 엔진](../../guides/08-polyglot-interop-and-engines.html)
+- [멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI 핵심 개념](../../concepts/multimodal-looped-diffusion-and-physical-ai.html)
 - [오류 코드와 문제 해결 사전](../../operations/error-codes-and-troubleshooting.html)

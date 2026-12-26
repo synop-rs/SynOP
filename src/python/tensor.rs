@@ -380,12 +380,14 @@ impl PyCsrMatrix {
     }
 }
 
+type KnnSearchOutput = (Vec<Vec<usize>>, Vec<Vec<f32>>);
+
 #[pyfunction]
 fn knn_search(
     points: &PyTensor,
     queries: &PyTensor,
     k: usize,
-) -> PyResult<(Vec<Vec<usize>>, Vec<Vec<f32>>)> {
+) -> PyResult<KnnSearchOutput> {
     let ctx = cpu_ctx()?;
     let res = rust_knn_search(&ctx, &to_l2(points), &to_l2(queries), k).map_err(tensor_err)?;
     Ok((res.indices, res.dists_sq))

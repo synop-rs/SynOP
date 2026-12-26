@@ -25,8 +25,8 @@ SynOP 코어는 외부 C 라이브러리 SDK 없이 순수 Rust 워크스페이�
 | 연산 · 그래프 · 분산 | `synop-compute`, `synop-graph`, `synop-dist` | FlashAttention 1–4, FP8/GGUF/INT4/GDP/AdaLN, `TieredJitEngine`, `DeviceMesh`, DType 가드 |
 | 텐서 · 입출력 | `synop-tensor`, `synop-io` | 선형대수·희소·공간 연산, 무피클 Safetensors/GGUF v3 mmap |
 | 학습 · 도메인 계층 | `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` | 자동미분 테이프·수학 엔진, 12종 옵티마이저, `DLoopSpeculativeDrafter`, SNN/GNN/비전/오디오/3D |
-| 모델 · 서빙 · RL · 진단 · 변환 | `synop-model`, `synop-serve`, `synop-framework`, `synop-inspect`, `synop-translate` | 31+ 모델, Paged KV/`LastLoop`/보정 의사결정, 24개 RL·증류 트레이너, 심층 진단, 중앙 허브 |
-| 네이티브 브리지 | `synop`, `synop-ffi`, `synop-node` | 루트 파사드(+선택 PyO3), 1,842개 C99 FFI 심볼/185 POD, Node-API v9 |
+| 모델 · 서빙 · RL · 진단 · 변환 | `synop-model`, `synop-serve`, `synop-framework`, `synop-inspect`, `synop-translate` | 31+ 모델, Paged KV/`LastLoop`/보정 의사결정/멀티모달·RTC 런타임, 31개 라이브 트레이너(15 RL + 11 Distill + 4 Alignment + 1 SFT), 심층 진단, 중앙 허브 |
+| 네이티브 브리지 | `synop`, `synop-ffi`, `synop-node` | 루트 파사드(+선택 PyO3), 1,857개 C99 FFI 심볼/193 POD, Node-API v9 |
 
 ---
 
@@ -39,6 +39,7 @@ SynOP 코어는 외부 C 라이브러리 SDK 없이 순수 Rust 워크스페이�
 | **NAVER DLoop · `PerLoop`/`LastLoop` KV** | `synop_nn::{dloop_stage_confidence, DLoopConfidenceMetric, DLoopSpeculativeDrafter, compute_dloop_loop_aware_loss}`, `synop_serve::RecurrentKvCacheMode::{PerLoop, LastLoop}` | 신뢰도 게이트 루프 추측 디코딩, `LastLoop` 1-슬롯 KV 정책 |
 | **보정 의사결정 · 에스컬레이션** | `synop_serve::{DecisionPrimitive, TemperatureScaler, evaluate_from_candidate_log_scores, compute_calibration_metrics, EscalationPolicy}` | Newton 온도 보정, ECE/MCE/Brier/NLL, System-1/2 에스컬레이션 판정 |
 | **RLCD · 탄력적 깊이 증류** | `synop_framework::{calibrated_decision_loss, CalibratedDecisionObjective, ProperScoringRule, DecisionTarget, rlcd_reward_from_outcome, depth_distillation_step, DepthDistillationConfig, DepthDistillationMode, DepthDistillationTrainer}` | 엄격 적정 점수 규칙 손실·보상, Ladder/TopTeacher 탄력적 깊이 증류 |
+| **6대 멀티모달 · 루프 디퓨전 · `Intern-S2-Mobius` · ASR · 비디오 · 피지컬 AI** | `synop_compute::{radial_spatiotemporal_attn, svg2_semantic_block_sparse_attn, sage_smooth_quant_attn, tdt_transducer_forward_loss, tdt_greedy_decode, fast_dct_action_encode, fast_dct_action_decode}`, `synop_nn::{LoopedDiTBlock, DualLoopStateCarry, LatentCycleShiftSchedule, SharedMemoryFfnPool, MobiusBackwardResidual, MobiusDecoupledBlock, TaylorSeerForecaster, RtcChunkStitcher}`, `synop_vision::{VisualResolutionRouter, HierarchicalVideoCompressor, Vjepa3dPredictorBlock}`, `synop_audio::{TdtTransducerHead, ErgodicSlidingWindowEncoder, DelayedStreamsCodecAdapter}`, `synop_serve::{RollingVideoKvCache, FramePackContextCompressor, DiffusionStepCacheRuntime, DecoupledVisionPrefillPipeline, UnifiedAsrStreamController, AsyncDualSystemCoordinator}`, `synop_framework::{MeanFlowTrainer, ShortcutScfmTrainer, OfflineStreamingConsistencyTrainer, CausVidWorldDistillTrainer, CascadeRlOrchestrator, GrpoGuardConfig, negative_wer_reward, ReinFlowTrainer, FlowQlearningTrainer}` | 6대 영역 모델-불가지론적 L1/L3/L5/L6 코어 프리미티브(31개 라이브 트레이너) |
 | **중앙 허브 트랜스파일러** | `synop_translate::{RewriteRegistry, FrameworkDialect, ingest_hf_config_json, DialectVerifier, CodeEmitter, certify_model_hub}` | 7개 방언 Hub-and-Spoke 변환, 58개 정제 규칙, 수치 동등성 인증 |
 
 ---
@@ -166,4 +167,5 @@ CUDA_VISIBLE_DEVICES= cargo test -p synop-framework --lib
 - [08 — 다중 언어 네이티브 연동 및 게임·모바일 엔진](../../guides/08-polyglot-interop-and-engines.html)
 - [보정 의사결정과 RLCD 핵심 개념](../../concepts/calibrated-decisions-and-rlcd.html)
 - [루프 모델과 DLoop 가속 핵심 개념](../../concepts/looped-models-and-dloop-acceleration.html)
+- [멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI 핵심 개념](../../concepts/multimodal-looped-diffusion-and-physical-ai.html)
 - [오류 코드와 문제 해결 사전](../../operations/error-codes-and-troubleshooting.html)

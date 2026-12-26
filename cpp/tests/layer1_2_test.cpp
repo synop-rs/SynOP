@@ -376,6 +376,170 @@ int main() {
         }
     }
 
+    // 1c. Multimodal Frontier Ops (Radial, SVG2, SageAttention, TDT Loss/Decode, FAST DCT)
+    {
+        // Null-pointer & invalid-argument checks via raw C99 ABI
+        SynopTensorHandle* null_out = nullptr;
+        float dummy_dens = 0.0f;
+        assert(
+            synop_radial_spatiotemporal_attn(
+                nullptr, nullptr, nullptr, 2, 4, 2, 0u, &null_out, &dummy_dens
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        assert(
+            synop_svg2_semantic_block_sparse_attn(
+                nullptr, nullptr, nullptr, 2, 1, 2, 0u, &null_out, &dummy_dens
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        assert(
+            synop_sage_smooth_quant_attn(nullptr, nullptr, nullptr, 4, 0u, &null_out) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        float dummy_loss = 0.0f;
+        const size_t dummy_durs[3] = {0, 1, 2};
+        assert(
+            synop_tdt_transducer_forward_loss(
+                nullptr, nullptr, nullptr, 0, nullptr, nullptr, 1, dummy_durs, 3, 0u, &dummy_loss
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        size_t dummy_dec_len = 0;
+        assert(
+            synop_tdt_greedy_decode(
+                nullptr, nullptr, dummy_durs, 3, 0u, 2, nullptr, nullptr, 4, &dummy_dec_len, nullptr
+            ) == SYNOP_ERR_NULL_POINTER
+        );
+        assert(
+            synop_fast_dct_action_encode(nullptr, 10.0f, &null_out, nullptr) ==
+            SYNOP_ERR_NULL_POINTER
+        );
+        assert(synop_fast_dct_action_decode(nullptr, 10.0f, &null_out) == SYNOP_ERR_NULL_POINTER);
+
+        // Attention suite: B=1, H_q=4, H_kv=2, N=16 (frames=4, sp=4), D=8
+        const size_t b_sz = 1, h_q = 4, h_kv = 2, frames = 4, sp = 4, n_tok = frames * sp, hd = 8;
+        std::vector<float> q_buf(b_sz * h_q * n_tok * hd);
+        std::vector<float> k_buf(b_sz * h_kv * n_tok * hd);
+        std::vector<float> v_buf(b_sz * h_kv * n_tok * hd);
+        for (size_t i = 0; i < q_buf.size(); ++i) {
+            q_buf[i] = std::sin(static_cast<float>(i + 1) * 0.37f);
+        }
+        for (size_t i = 0; i < k_buf.size(); ++i) {
+            k_buf[i] = std::cos(static_cast<float>(i + 1) * 0.29f);
+            v_buf[i] = std::sin(static_cast<float>(i + 3) * 0.19f);
+        }
+        const int64_t q_dims[4] = {1, 4, 16, 8};
+        const int64_t kv_dims[4] = {1, 2, 16, 8};
+        auto tq = synop::Tensor::from_f32_finite(q_buf, q_dims);
+        auto tk = synop::Tensor::from_f32_finite(k_buf, kv_dims);
+        auto tv = synop::Tensor::from_f32_finite(v_buf, kv_dims);
+        assert(tq && tk && tv);
+
+        auto sdpa_ref = synop::compute::sdpa(tq.value(), tk.value(), tv.value(), false);
+        assert(sdpa_ref);
+        auto sdpa_v = sdpa_ref.value().output.to_vec_f32();
+        assert(sdpa_v);
+
+        // 1) Radial spatiotemporal attention: exact single-frame dense match + multi-frame causal sparse
+        auto rad_dense =
+            synop::compute::radial_spatiotemporal_attn(tq.value(), tk.value(), tv.value(), 1, n_tok, n_tok, false);
+        assert(rad_dense);
+        assert(std::fabs(rad_dense.value().active_density - 1.0f) < 1e-6f);
+        auto rad_dense_v = rad_dense.value().output.to_vec_f32();
+        assert(rad_dense_v && rad_dense_v.value().size() == sdpa_v.value().size());
+        for (size_t i = 0; i < sdpa_v.value().size(); ++i) {
+            assert(std::fabs(rad_dense_v.value()[i] - sdpa_v.value()[i]) < 1e-5f);
+        }
+
+        auto rad_sparse =
+            synop::compute::radial_spatiotemporal_attn(tq.value(), tk.value(), tv.value(), frames, sp, 2, true);
+        assert(rad_sparse);
+        assert(rad_sparse.value().active_density > 0.0f && rad_sparse.value().active_density < 1.0f);
+        assert(rad_sparse.value().output.assert_finite().has_value());
+
+        // 2) SVG2 semantic block-sparse attention: exact dense match when top_k == num_clusters
+        auto svg_dense =
+            synop::compute::svg2_semantic_block_sparse_attn(tq.value(), tk.value(), tv.value(), 4, 4, 3, false);
+        assert(svg_dense);
+        assert(std::fabs(svg_dense.value().active_density - 1.0f) < 1e-6f);
+        auto svg_v = svg_dense.value().output.to_vec_f32();
+        assert(svg_v);
+        for (size_t i = 0; i < sdpa_v.value().size(); ++i) {
+            assert(std::fabs(svg_v.value()[i] - sdpa_v.value()[i]) < 1e-5f);
+        }
+        auto svg_sparse =
+            synop::compute::svg2_semantic_block_sparse_attn(tq.value(), tk.value(), tv.value(), 4, 2, 3, true);
+        assert(svg_sparse && svg_sparse.value().output.assert_finite().has_value());
+
+        // 3) SageAttention smooth-quant INT8 attention
+        auto sage = synop::compute::sage_smooth_quant_attn(tq.value(), tk.value(), tv.value(), 4, false);
+        assert(sage);
+        auto sage_v = sage.value().to_vec_f32();
+        assert(sage_v);
+        for (size_t i = 0; i < sdpa_v.value().size(); ++i) {
+            assert(std::fabs(sage_v.value()[i] - sdpa_v.value()[i]) < 0.05f);
+        }
+
+        // 4) TDT Transducer forward loss
+        const int64_t tdt_tok_dims[4] = {1, 4, 3, 4};
+        const int64_t tdt_dur_dims[4] = {1, 4, 3, 3};
+        std::vector<float> tdt_tok_buf(4 * 3 * 4, 0.1f);
+        std::vector<float> tdt_dur_buf(4 * 3 * 3, 0.2f);
+        auto t_tdt_tok = synop::Tensor::from_f32_finite(tdt_tok_buf, tdt_tok_dims);
+        auto t_tdt_dur = synop::Tensor::from_f32_finite(tdt_dur_buf, tdt_dur_dims);
+        assert(t_tdt_tok && t_tdt_dur);
+        const uint32_t tdt_targets[2] = {1u, 2u};
+        const size_t tdt_tgt_lens[1] = {2};
+        const size_t tdt_in_lens[1] = {4};
+        auto tdt_loss = synop::compute::tdt_transducer_forward_loss(
+            t_tdt_tok.value(), t_tdt_dur.value(), tdt_targets, tdt_tgt_lens, tdt_in_lens, dummy_durs, 0u
+        );
+        assert(tdt_loss && std::isfinite(tdt_loss.value()) && tdt_loss.value() > 0.0f);
+
+        // 5) TDT greedy decode with multi-frame skipping
+        const int64_t dec_tok_dims[2] = {4, 4};
+        const int64_t dec_dur_dims[2] = {4, 3};
+        std::vector<float> dec_tok_buf(16, -10.0f);
+        std::vector<float> dec_dur_buf(12, -10.0f);
+        dec_tok_buf[0 * 4 + 2] = 10.0f;
+        dec_dur_buf[0 * 3 + 2] = 10.0f; // dur=2 -> skips frame 1
+        dec_tok_buf[2 * 4 + 0] = 10.0f; // blank
+        dec_dur_buf[2 * 3 + 2] = 10.0f; // dur=2 -> skips frame 3
+        auto t_dec_tok = synop::Tensor::from_f32_finite(dec_tok_buf, dec_tok_dims);
+        auto t_dec_dur = synop::Tensor::from_f32_finite(dec_dur_buf, dec_dur_dims);
+        assert(t_dec_tok && t_dec_dur);
+        auto dec = synop::compute::tdt_greedy_decode(t_dec_tok.value(), t_dec_dur.value(), dummy_durs, 0u, 4);
+        assert(dec);
+        assert(dec.value().tokens.size() == 1 && dec.value().tokens[0] == 2u);
+        assert(dec.value().timestamps.size() == 1 && dec.value().timestamps[0] == 0);
+        assert(dec.value().frames_skipped == 2);
+
+        // 6-7) FAST DCT action encode & decode round-trip
+        const int64_t act_dims[3] = {2, 8, 4};
+        std::vector<float> act_buf(2 * 8 * 4);
+        for (size_t i = 0; i < act_buf.size(); ++i) {
+            act_buf[i] = std::sin(static_cast<float>(i) * 0.23f);
+        }
+        auto t_act = synop::Tensor::from_f32_finite(act_buf, act_dims);
+        assert(t_act);
+        auto enc = synop::compute::fast_dct_action_encode(t_act.value(), 100.0f);
+        assert(enc);
+        auto i32_toks = synop::compute::tensor_to_vec_i32(enc.value().tokens_i32);
+        assert(i32_toks && i32_toks.value().size() == act_buf.size());
+
+        auto dec_exact = synop::compute::fast_dct_action_decode(enc.value().coeffs_f32, 1.0f);
+        auto dec_quant = synop::compute::fast_dct_action_decode(enc.value().tokens_i32, 100.0f);
+        assert(dec_exact && dec_quant);
+        auto rec_exact = dec_exact.value().to_vec_f32();
+        auto rec_quant = dec_quant.value().to_vec_f32();
+        assert(rec_exact && rec_quant);
+        for (size_t i = 0; i < act_buf.size(); ++i) {
+            assert(std::fabs(rec_exact.value()[i] - act_buf[i]) < 1e-5f);
+            assert(std::fabs(rec_quant.value()[i] - act_buf[i]) < 0.02f);
+        }
+        // Invalid scale rejected
+        auto bad_enc = synop::compute::fast_dct_action_encode(t_act.value(), 0.0f);
+        assert(!bad_enc && bad_enc.error().code == SYNOP_ERR_INVALID_ARG);
+    }
+
     // 2. Layer 1.5: synop-dist
     const uint32_t mshape[1] = {2};
     const std::string_view mnames[1] = {"tp"};

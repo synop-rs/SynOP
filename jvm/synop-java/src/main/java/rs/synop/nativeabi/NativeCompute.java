@@ -1614,6 +1614,99 @@ public final class NativeCompute {
                     ValueLayout.ADDRESS));
 
     // =========================================================================
+    // 10h. Multimodal Frontier Ops: Radial Attention, SVG2, SageAttention,
+    //      TDT Transducer Loss/Decode & FAST DCT Action Codec (7 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_RADIAL_SPATIOTEMPORAL_ATTN = SynopNativeLib.downcall(
+            "synop_radial_spatiotemporal_attn",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SVG2_SEMANTIC_BLOCK_SPARSE_ATTN = SynopNativeLib.downcall(
+            "synop_svg2_semantic_block_sparse_attn",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_SAGE_SMOOTH_QUANT_ATTN = SynopNativeLib.downcall(
+            "synop_sage_smooth_quant_attn",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_TDT_TRANSDUCER_FORWARD_LOSS = SynopNativeLib.downcall(
+            "synop_tdt_transducer_forward_loss",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_TDT_GREEDY_DECODE = SynopNativeLib.downcall(
+            "synop_tdt_greedy_decode",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_FAST_DCT_ACTION_ENCODE = SynopNativeLib.downcall(
+            "synop_fast_dct_action_encode",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_FLOAT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS));
+
+    public static final MethodHandle SYNOP_FAST_DCT_ACTION_DECODE = SynopNativeLib.downcall(
+            "synop_fast_dct_action_decode",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_FLOAT,
+                    ValueLayout.ADDRESS));
+
+    // =========================================================================
     // 11. Kernel Catalog & 331/331 Parity Witness (1 function: 125)
     // =========================================================================
 

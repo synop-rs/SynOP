@@ -378,6 +378,94 @@ SYNOP_STATIC_ASSERT(
     "SynopDepthDistillationResult size"
 );
 
+typedef struct SynopMeanFlowResult {
+    double r;
+    double t;
+    double interval_span;
+    double adaptive_weight;
+    double mse_loss;
+    double loss;
+    double effective_potential_loss;
+    double one_step_nfe_residual;
+} SynopMeanFlowResult;
+SYNOP_STATIC_ASSERT(sizeof(SynopMeanFlowResult) == 64, "SynopMeanFlowResult size");
+
+typedef struct SynopShortcutScfmResult {
+    double t;
+    double step_size_d;
+    double sc_loss;
+    double fm_loss;
+    double cumulative_loss;
+    double total_loss;
+} SynopShortcutScfmResult;
+SYNOP_STATIC_ASSERT(sizeof(SynopShortcutScfmResult) == 48, "SynopShortcutScfmResult size");
+
+typedef struct SynopGrpoGuardConfig {
+    double target_std;
+    double variance_eps;
+    double eps_low;
+    double eps_high;
+    uint8_t center_log_ratios;
+    uint8_t always_normalize;
+    uint8_t _pad0[6];
+} SynopGrpoGuardConfig;
+SYNOP_STATIC_ASSERT(sizeof(SynopGrpoGuardConfig) == 40, "SynopGrpoGuardConfig size");
+
+typedef struct SynopGrpoGuardResult {
+    double raw_mean;
+    double raw_std;
+    double normalization_scale;
+    double clip_fraction;
+} SynopGrpoGuardResult;
+SYNOP_STATIC_ASSERT(sizeof(SynopGrpoGuardResult) == 32, "SynopGrpoGuardResult size");
+
+typedef struct SynopReinFlowConfig {
+    double clip_low;
+    double clip_high;
+    double entropy_coef;
+    double kl_beta;
+    double min_log_sigma;
+    double max_log_sigma;
+    uint32_t kl_kind;
+    uint8_t use_dr_grpo;
+    uint8_t _pad0[3];
+} SynopReinFlowConfig;
+SYNOP_STATIC_ASSERT(sizeof(SynopReinFlowConfig) == 56, "SynopReinFlowConfig size");
+
+typedef struct SynopReinFlowResult {
+    double total_log_prob;
+    double importance_ratio;
+    double policy_loss;
+    double entropy;
+    double kl_loss;
+    double approx_kl;
+    double total_loss;
+    uint8_t clipped;
+    uint8_t _pad0[7];
+} SynopReinFlowResult;
+SYNOP_STATIC_ASSERT(sizeof(SynopReinFlowResult) == 64, "SynopReinFlowResult size");
+
+typedef struct SynopFqlConfig {
+    double gamma;
+    double alpha_distill;
+    double bc_weight;
+    double critic_weight;
+    double actor_weight;
+} SynopFqlConfig;
+SYNOP_STATIC_ASSERT(sizeof(SynopFqlConfig) == 40, "SynopFqlConfig size");
+
+typedef struct SynopFqlResult {
+    double bc_loss;
+    double td_target;
+    double td_error;
+    double critic_loss;
+    double distill_mse;
+    double actor_loss;
+    double total_loss;
+    double d_q_pred;
+} SynopFqlResult;
+SYNOP_STATIC_ASSERT(sizeof(SynopFqlResult) == 64, "SynopFqlResult size");
+
 /* 1. Advantages & Returns */
 SynopStatus synop_rl_grpo_advantages(
     const uint64_t* group_ids,
@@ -1201,6 +1289,92 @@ SynopStatus synop_distill_depth_step(
     double anchor_kl_weight,
     double* out_d_student_logits_or_null,
     SynopDepthDistillationResult* out_result
+);
+
+/* 13. Multimodal & Physical AI Distillation / RL Primitives
+ *     (MeanFlow, Shortcut/SCFM, GRPO-Guard, Negative-WER, ReinFlow, FQL) */
+SynopStatus synop_mean_flow_step(
+    const double* u_pred,
+    const double* v_t,
+    const double* jvp_du_dt,
+    size_t dim,
+    double r,
+    double t,
+    double adaptive_p,
+    double adaptive_c,
+    uint8_t has_jvp_clip_norm,
+    double jvp_clip_norm,
+    double* out_u_target_or_null,
+    double* out_d_u_pred_or_null,
+    SynopMeanFlowResult* out_result
+);
+SynopStatus synop_shortcut_scfm_step(
+    const double* s_2d,
+    const double* s_1,
+    const double* s_2,
+    size_t dim,
+    double t,
+    double step_size_d,
+    const double* fm_s_base_or_null,
+    const double* fm_v_true_or_null,
+    const double* cumulative_target_or_null,
+    double sc_weight,
+    double fm_weight,
+    double cumulative_weight,
+    double* out_s_target_or_null,
+    double* out_d_s_2d_or_null,
+    double* out_d_s_base_or_null,
+    SynopShortcutScfmResult* out_result
+);
+SynopStatus synop_grpo_guard_regulated_ratio(
+    const double* group_log_ratios,
+    size_t group_size,
+    const SynopGrpoGuardConfig* config_or_null,
+    double* out_normalized_log_ratios_or_null,
+    double* out_unclipped_ratios_or_null,
+    double* out_regulated_ratios_or_null,
+    SynopGrpoGuardResult* out_result
+);
+SynopStatus synop_negative_wer_reward(
+    const char* const* reference_words,
+    size_t reference_count,
+    const char* const* hypothesis_words,
+    size_t hypothesis_count,
+    double* out_reward
+);
+SynopStatus synop_reinflow_step_loss(
+    const double* mu_flat,
+    const double* log_sigma_flat,
+    const double* next_actions_flat,
+    size_t num_steps,
+    size_t action_dim,
+    double old_log_prob,
+    double advantage,
+    uint8_t has_ref_log_prob,
+    double ref_log_prob,
+    const SynopReinFlowConfig* config_or_null,
+    double* out_per_step_log_probs_or_null,
+    double* out_d_mu_flat_or_null,
+    double* out_d_log_sigma_flat_or_null,
+    SynopReinFlowResult* out_result
+);
+SynopStatus synop_fql_step(
+    const double* v_pred,
+    const double* a0_noise,
+    const double* a1_data,
+    const double* a_1step,
+    const double* a_flow_sg,
+    const double* d_q_da,
+    size_t action_dim,
+    double q_pred,
+    double reward,
+    uint8_t done,
+    double next_target_q,
+    double q_1step,
+    const SynopFqlConfig* config_or_null,
+    double* out_d_v_pred_or_null,
+    double* out_d_a_1step_or_null,
+    SynopFqlResult* out_result
 );
 
 #ifdef __cplusplus

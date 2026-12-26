@@ -318,7 +318,7 @@ pub(super) fn py_layernorm(
     eps: f32,
 ) -> PyResult<PyTensor> {
     let ctx = ctx_for_tensor(&x.inner)?;
-    let last_dim = x.inner.dims()[x.inner.rank().saturating_sub(1)] as usize;
+    let last_dim = x.inner.dims()[x.inner.rank().saturating_sub(1)];
     let w_owned;
     let w_ref = match weight {
         Some(t) => &t.inner,

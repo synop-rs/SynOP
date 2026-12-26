@@ -902,6 +902,89 @@ namespace SynOP.Nn
                 return st == 0u ? SynopResult<float>.Ok(score) : SynopResult<float>.FromLastError(st);
             }
         }
+
+        // ========================================================================
+        // 14. Looped Diffusion & Real-Time Chunking (RTC) Stitching
+        // ========================================================================
+
+        public static unsafe SynopResult<float[]> RtcBlendPrefixInpaint(
+            ReadOnlySpan<float> prevChunk,
+            ReadOnlySpan<float> proposedChunk,
+            nuint horizon,
+            nuint actionDim,
+            nuint committedPrefixLen,
+            nuint delaySteps,
+            float softMaskDecay)
+        {
+            ulong totalU64;
+            try
+            {
+                totalU64 = checked((ulong)horizon * (ulong)actionDim);
+            }
+            catch (OverflowException)
+            {
+                return SynopResult<float[]>.Err(SynopStatus.ErrInvalidArg, "horizon * actionDim overflow");
+            }
+            if (totalU64 == 0UL || totalU64 > (ulong)int.MaxValue)
+            {
+                return SynopResult<float[]>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "rtc_blend_prefix_inpaint requires valid positive horizon * actionDim");
+            }
+            int total = (int)totalU64;
+            if (prevChunk.Length != total)
+            {
+                return SynopResult<float[]>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "prevChunk length must equal horizon * actionDim");
+            }
+            if (proposedChunk.Length != total)
+            {
+                return SynopResult<float[]>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "proposedChunk length must equal horizon * actionDim");
+            }
+
+            float[] output = new float[total];
+            fixed (float* pPrev = prevChunk)
+            fixed (float* pProp = proposedChunk)
+            fixed (float* pOut = output)
+            {
+                uint st = NativeMethodsNn.synop_rtc_blend_prefix_inpaint(
+                    pPrev,
+                    pProp,
+                    horizon,
+                    actionDim,
+                    committedPrefixLen,
+                    delaySteps,
+                    softMaskDecay,
+                    pOut,
+                    (nuint)total);
+                return st == 0u
+                    ? SynopResult<float[]>.Ok(output)
+                    : SynopResult<float[]>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<Tensor> LatentCycleShiftFrames(
+            Tensor videoLatent,
+            nuint shiftOffset,
+            bool inverse = false)
+        {
+            if (videoLatent == null)
+            {
+                return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "videoLatent is null");
+            }
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsNn.synop_latent_cycle_shift_frames(
+                videoLatent.RawHandle,
+                shiftOffset,
+                inverse ? (byte)1 : (byte)0,
+                &raw);
+            return st == 0u
+                ? SynopResult<Tensor>.Ok(new Tensor(raw))
+                : SynopResult<Tensor>.FromLastError(st);
+        }
     }
 
     // ============================================================================

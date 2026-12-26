@@ -130,6 +130,7 @@ impl PyPatchEmbed3d {
         })
     }
 
+    #[allow(clippy::type_complexity)]
     fn forward(&self, x: &PyTensor) -> PyResult<(PyTensor, Vec<(usize, usize, usize)>)> {
         let ctx = cpu_ctx()?;
         let (tokens, coords) = self.inner.forward(&ctx, &x.inner).map_err(compute_err)?;

@@ -34,7 +34,7 @@ impl PyEnv {
         action_space.validate().map_err(fw_err_to_py)?;
         let reset_fn = require_callable_member(obj, "reset", "env")?;
         let reset_accepts_seed =
-            callable_max_positional_args(py, reset_fn.bind(py)).map_or(true, |n| n >= 1);
+            callable_max_positional_args(py, reset_fn.bind(py)).is_none_or(|n| n >= 1);
         let step_fn = require_callable_member(obj, "step", "env")?;
         Ok(Self {
             reset_fn,
@@ -194,7 +194,7 @@ impl PyControlActorCritic {
         let evaluate_fn = require_callable_member(obj, "evaluate", "agent")?;
         let update_fn = require_callable_member(obj, "update", "agent")?;
         let update_accepts_max_grad_norm =
-            callable_max_positional_args(py, update_fn.bind(py)).map_or(true, |n| n >= 6);
+            callable_max_positional_args(py, update_fn.bind(py)).is_none_or(|n| n >= 6);
         Ok(Self {
             owner: obj.clone().unbind(),
             act_fn,

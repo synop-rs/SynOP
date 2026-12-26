@@ -81,6 +81,14 @@ pub use crate::exec::model_binding::{
     CapabilityMetadata, CoWBranchCoordinator, PolicySlotBinding, PolicySlotCoordinator,
     ServingCapabilityProvider, UnifiedRuntimeHub,
 };
+pub use crate::exec::multimodal_runtime::{
+    AcousticFrame, ActionSafetySpec, AsrControllerTelemetry, AsrExecutionMode, AsrFramePushReport,
+    AsrStreamSession, AsrVadState, AsyncDualSystemCoordinator, DecoupledVisionPrefillPipeline,
+    DiffusionCachePolicy, DiffusionCacheTelemetry, DiffusionStepCacheRuntime, DualSystemTelemetry,
+    DualSystemTickOutput, DvDTelemetry, FramePackConfig, FramePackContextCompressor,
+    RollingVideoContextStats, RollingVideoKvCache, RtcChunkConfig, System2LatentPlan,
+    TdtEmittedToken, UnifiedAsrStreamController, VideoFrameSlot, VisionEncodeTicket,
+};
 pub use crate::exec::composable_kv::{
     AttentionExecutionMode, BlockSparseConfig, ComposableKvCache, ComposableKvStats,
     DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig, KvCompressionCodec, KvPruningPolicy,

@@ -26,6 +26,7 @@ mod snn;
 mod world_data;
 mod catalog_spatial;
 mod multimodal_deform;
+mod looped_diffusion;
 
 pub use types::{
     SynopNnBitPackedStats, SynopNnCatalog, SynopNnDiffusionStepConfig, SynopNnLlamaConfig,
@@ -232,3 +233,5 @@ pub use multimodal_deform::{
     synop_nn_sinusoidal_timestep_embed_new, synop_nn_unpatchify3d_forward,
     synop_nn_unpatchify3d_free, synop_nn_unpatchify3d_new,
 };
+
+pub use looped_diffusion::{synop_latent_cycle_shift_frames, synop_rtc_blend_prefix_inpaint};

@@ -5,12 +5,12 @@ use pyo3::types::PyDict;
 use synop_nn::{
     dloop_stage_confidence as rust_dloop_stage_confidence, ConditionedDiTBlock,
     ConditionedDiTConfig, DFlashBlockDiffusionDrafter, DLoopConfidenceMetric,
-    DSparkConfidenceDrafter, DiscreteDiffusionScheduler, DraftContext, MtpModuleChain,
-    NoiseFlowScheduler, NoopParamOverlay, SpeculativeDrafter, SplitMix64,
-    StaticVerificationScheduler,
+    DSparkConfidenceDrafter, DiscreteDiffusionScheduler, DraftContext, LatentCycleShiftSchedule,
+    MtpModuleChain, NoiseFlowScheduler, NoopParamOverlay, RtcChunkStitcher, SpeculativeDrafter,
+    SplitMix64, StaticVerificationScheduler,
 };
 
-use crate::python::{PyTensor, cpu_ctx};
+use crate::python::{cpu_ctx, ctx_for_tensor, PyTensor};
 
 use super::compute_err;
 
@@ -323,4 +323,53 @@ pub(super) fn dloop_stage_confidence(probs: Vec<f32>, metric: &str) -> PyResult<
     let parsed_metric = parse_dloop_confidence_metric(metric)?;
     let score = rust_dloop_stage_confidence(&probs, parsed_metric).map_err(compute_err)?;
     Ok(f64::from(score))
+}
+
+#[pyfunction]
+#[pyo3(signature = (
+    prev_chunk,
+    proposed_chunk,
+    horizon,
+    action_dim,
+    committed_prefix_len,
+    delay_steps,
+    soft_mask_decay=2.0,
+))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rtc_blend_prefix_inpaint(
+    prev_chunk: Vec<f32>,
+    proposed_chunk: Vec<f32>,
+    horizon: usize,
+    action_dim: usize,
+    committed_prefix_len: usize,
+    delay_steps: usize,
+    soft_mask_decay: f32,
+) -> PyResult<Vec<f32>> {
+    RtcChunkStitcher::blend_prefix_inpaint(
+        &prev_chunk,
+        &proposed_chunk,
+        horizon,
+        action_dim,
+        committed_prefix_len,
+        delay_steps,
+        soft_mask_decay,
+    )
+    .map_err(compute_err)
+}
+
+#[pyfunction]
+#[pyo3(signature = (video_latent, shift_offset, inverse=false))]
+pub(super) fn latent_cycle_shift_frames(
+    video_latent: &PyTensor,
+    shift_offset: usize,
+    inverse: bool,
+) -> PyResult<PyTensor> {
+    let ctx = ctx_for_tensor(&video_latent.inner)?;
+    let out = if inverse {
+        LatentCycleShiftSchedule::unshift_frames(&ctx, &video_latent.inner, shift_offset)
+    } else {
+        LatentCycleShiftSchedule::shift_frames(&ctx, &video_latent.inner, shift_offset)
+    }
+    .map_err(compute_err)?;
+    Ok(PyTensor { inner: out })
 }

@@ -10,6 +10,7 @@
 mod objectives;
 mod diffusion_classic;
 mod calibrated_masked;
+mod multimodal_robotics;
 
 pub use objectives::{
     rl_grpo_advantages,
@@ -73,4 +74,14 @@ pub use calibrated_masked::{
     rl_ppo_clip_loss_masked,
     rl_cispo_loss_masked,
     rl_gspo_loss_masked,
+};
+pub use multimodal_robotics::{
+    GrpoGuardRatioResult,
+    ReinFlowStepResult,
+    FqlStepInputObj,
+    FqlStepResult,
+    rl_grpo_guard_regulated_ratio,
+    rl_negative_wer_reward,
+    rl_reinflow_step_loss,
+    rl_fql_step,
 };

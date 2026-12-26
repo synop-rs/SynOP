@@ -220,7 +220,7 @@ impl PyGeneratorBackend {
         let generate_fn = require_callable_member(obj, "generate", "generator")?;
         let apply_step_fn = require_callable_member(obj, "apply_generator_step", "generator")?;
         let apply_accepts_max_grad_norm =
-            callable_max_positional_args(py, apply_step_fn.bind(py)).map_or(true, |n| n >= 6);
+            callable_max_positional_args(py, apply_step_fn.bind(py)).is_none_or(|n| n >= 6);
         let snapshot_params_fn = optional_callable_member(obj, "snapshot_params");
         Ok(Self {
             owner: obj.clone().unbind(),

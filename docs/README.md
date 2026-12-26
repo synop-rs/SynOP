@@ -6,7 +6,7 @@ SynOP is organized as a **22-crate acyclic Rust workspace** built around three e
 
 1. **Compile-Time & Runtime Elimination of NULL / NaN / Inf Bugs**: `#![forbid(unsafe_code)]` across pure-Rust core crates, zero production `.unwrap()`, `DeviceAddr(NonZeroU64)`, domain numeric newtypes (`FiniteF32`, `PositiveF32`, `LogProbF32`), zero-byte phantom typestate `TypedTensor<Finite | MaskSafe | Unverified>`, and affine `VerifiedGrads<'a>`.
 2. **SynOP Central Hub Cross-Framework Interoperability (`synop-translate`)**: Hub-and-Spoke architecture (`N -> SynOP Canonical Hub -> N`) bridging PyTorch, HuggingFace `transformers` (20 `config.json` families), JAX (`flax.linen`, `flax.nnx`, pure JAX), and SynOP Rust/Python — with both **Canonical IR + Live Oracle Certification** for static models and **Surgical AST Source Rewriting** for dynamic control-flow code (`if`/`for`/`while`/KV-cache/MoE).
-3. **Polyglot Native Parity Across 7 Host Languages**: A single pure-Rust engine exposed across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#, Java/Kotlin, Go**) and **4 deployment targets** (**Unreal Engine 5.3+**, **Unity Mono/IL2CPP UPM**, **Android JNI/AAR**, **iOS `cinterop` XCFramework**) with **1,842** C99 FFI symbols, **185** fixed-layout PODs, **24** live post-training & RL trainers, **187** Go cgo API symbols (**101** verified C99 FFI symbols), and **`synop-translate`** Hub parity.
+3. **Polyglot Native Parity Across 7 Host Languages**: A single pure-Rust engine exposed across **7 host languages** (**Rust, Python, TypeScript, C99/C++20, C#, Java/Kotlin, Go**) and **4 deployment targets** (**Unreal Engine 5.3+**, **Unity Mono/IL2CPP UPM**, **Android JNI/AAR**, **iOS `cinterop` XCFramework**) with **1,857** C99 FFI symbols, **193** fixed-layout PODs, **31** live post-training & RL trainers (15 RL + 11 Distill/Direct-Reward + 4 Offline Alignment + 1 Supervised SFT), **220** Go cgo API symbols (**116** verified C99 FFI symbols), and **`synop-translate`** Hub parity.
 
 ---
 
@@ -18,11 +18,11 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 
 | Artifact | Audience | Description |
 | :--- | :--- | :--- |
-| [docs/site/index.html](site/index.html) | Developers (Web) | Interactive Docs Website (dark/light mode, `Ctrl/Cmd+K` search, 7-language quickstarts, 1,842-symbol C99 FFI / 9,703-symbol API Explorer, auto-deployed to GitHub Pages) |
+| [docs/site/index.html](site/index.html) | Developers (Web) | Interactive Docs Website (dark/light mode, `Ctrl/Cmd+K` search, 7-language quickstarts, 1,857-symbol C99 FFI / API Explorer, auto-deployed to GitHub Pages) |
 | [SynOP-Handbook.html](dist/SynOP-Handbook.html) | Developers (Offline / PDF) | Self-contained single-file reference handbook ready for offline reading or browser Print → PDF |
 | [llms.txt](../llms.txt) | AI Agents (`llmstxt.org`) | Concise top-level AI agent entry index |
-| [llms-full.txt](../llms-full.txt) | LLMs (Full Context) | Complete single-file LLM context combining all 10 guides, concept guides, 22 crates, 24 trainers & 58 Hub rewrite rules |
-| [synop-api-catalog.json](dist/synop-api-catalog.json) | AI / Tooling (JSON) | Zero-drift machine-readable catalog extracted directly from source (22 crates, 63 core ops, 1,842 C99 FFI symbols, 185 PODs, 24 trainers, 58 rewrite ops) |
+| [llms-full.txt](../llms-full.txt) | LLMs (Full Context) | Complete single-file LLM context combining all 10 guides, concept guides, 22 crates, 31 trainers & 58 Hub rewrite rules |
+| [synop-api-catalog.json](dist/synop-api-catalog.json) | AI / Tooling (JSON) | Zero-drift machine-readable catalog extracted directly from source (22 crates, 63 core ops, 1,857 C99 FFI symbols, 193 PODs, 31 trainers, 58 rewrite ops) |
 | [synop-rag-chunks.jsonl](dist/synop-rag-chunks.jsonl) | RAG / Vector DBs | Section-level pre-chunked JSONL documentation with stable URLs & token estimates |
 
 ### Developer Guides (`docs/guides/`) & Core Concepts (`docs/concepts/`)
@@ -32,8 +32,8 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 | [01 — Getting Started & Build Matrix](guides/01-getting-started.md) | Toolchains, quickstart examples, build/test/packaging commands across all 7 host languages & engines | All 22 crates, `maturin`, `npm`, `CMake`, `dotnet`, `Gradle`, `go` |
 | [02 — Safety & Numeric Integrity](guides/02-safety-and-numeric-integrity.md) | Physical NULL exclusion, NaN/Inf type-level prevention, `TypedTensor<S>`, `DeviceNumericStatus`, `VerifiedGrads` | `synop-dtype`, `synop-hal`, `synop-compute`, `synop-nn` |
 | [03 — Core Stack: HAL, Compute, NN & Domains](guides/03-core-stack-compute-nn-domains.md) | 13-row OS PAL, CUDA L2 persistence pinning, FlashAttention 1–4, GGUF/Group-INT4/FP8 linear, GDP/AdaLN/Adaptive-Delta loop ops, NAVER DLoop drafter, Distributed Mesh/FSDP2, Tiered JIT, Autograd, NN, SNN, GNN, Vision, Audio, 3D | `synop-hal`, `synop-compute`, `synop-dist`, `synop-graph`, `synop-tensor`, `synop-io`, `synop-math`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-3d` |
-| [04 — Models & High-Throughput Serving](guides/04-models-and-serving.md) | 31+ built-in model families, Dynamic Block-Sparse Paged KV, Prefix Radix Cache, Multi-LoRA, `UnifiedRuntimeHub`, `CapturedGraphExec` buckets, `SKV1` TCP KV transfer, Calibrated Decision Runtime & Looped KV / TPS Acceleration | `synop-model`, `synop-serve`, `synop-io` |
-| [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md) | All 24 live post-training & RL trainers (RLVR, Agentic GRPO, MAPPO, Robotics Chunk PPO, RLCD, Alignment, Elastic Depth Distillation & Distillation, Diffusion/Video/Audio, Control) & masked surrogates | `synop-framework` |
+| [04 — Models & High-Throughput Serving](guides/04-models-and-serving.md) | 31+ built-in model families, Dynamic Block-Sparse Paged KV, Prefix Radix Cache, Multi-LoRA, `UnifiedRuntimeHub`, `CapturedGraphExec` buckets, `SKV1` TCP KV transfer, Calibrated Decision Runtime, Looped KV/TPS Acceleration & Multimodal Streaming/Video/ASR/RTC Runtimes | `synop-model`, `synop-serve`, `synop-io` |
+| [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md) | All 31 live post-training & RL trainers (15 RL + 11 Distill/Direct-Reward + 4 Alignment + 1 SFT: RLVR, CascadeRL, GRPO-Guard, MeanFlow, Shortcut/SCFM, ASR Consistency, CausVid, ReinFlow, FQL, RLCD & Depth Distillation) & masked surrogates | `synop-framework` |
 | [06 — Deep Diagnostics Suite](guides/06-deep-diagnostics-suite.md) | `JacobianLens` (exact Jacobi SVD + Hutchinson/Rayleigh-Ritz), 4-mode `GradientChecker` (incl. Richardson 4th & $O(1)$ Adjoint), `NormChecker`, `DiagnosticsSuite` (JSON/Markdown/SVG-HTML/Jupyter) | `synop-inspect` |
 | [07 — SynOP Central Hub Transpiler & Source Rewriter](guides/07-synop-central-hub-transpiler.md) | Hub-and-Spoke `SynopCanonicalModel`, `DialectVerifier`, 20 HF families, `WeightTranslator`, `HubOracle`, 7-target `CodeEmitter`, Hybrid `RewriteRegistry` & Surgical AST `SourceRewriter` | `synop-translate`, `python/synop/translate/` |
 | [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md) | Rust, Python (`PyO3`), TypeScript (`N-API v9`), C99/C++20, Unreal Engine 5.3+, C#/Unity UPM IL2CPP, Java 23 Panama FFM, Kotlin Multiplatform, Go (`cgo`), Android AAR, iOS XCFramework | `synop-ffi`, `synop-node`, `src/python/`, `cpp/`, `csharp/`, `unity/`, `unreal/`, `jvm/`, `go/`, `ios/` |
@@ -41,13 +41,14 @@ Regenerate all developer site pages and zero-drift AI artifacts directly from so
 | [10 — Model I/O (GGUF & Safetensors), HF Accelerate & Benchmarks](guides/10-model-io-hf-acceleration-and-benchmarks.md) | Primary **GGUF** & **Safetensors** I/O (subordinate `.pt`/`.pth`/`.bin`/`.h5` import), `synop.accelerate`, hardware-agnostic `accel()`, 470+ PyTorch APIs, CPU thread control & 7-Gen NVIDIA HW benchmarks | `synop-io`, `python/synop/hf_loader.py`, `python/synop/accelerate.py`, `python/synop/ops/` |
 | [Concept — Calibrated System-1 Decisions & RLCD](concepts/calibrated-decisions-and-rlcd.md) | `CandidateSuffixTrie`, `DecisionPrimitive` (`Binary`/`Choice`/`OrdinalScore`), `ECE`/`MCE`/`Brier`/`NLL`, Newton-Raphson `TemperatureScaler`, `EscalationPolicy`, `ProperScoringRule`, `tree_path_calibrated_step` | `synop-serve::exec::decision`, `synop-framework::rl::calibrated_decision` |
 | [Concept — Looped Models & DLoop Acceleration](concepts/looped-models-and-dloop-acceleration.md) | CUDA L2 Pinning (`StreamL2PinGuard`), `gated_deltaproduct_recurrence` / `adaln_rmsnorm` / `adaptive_delta_state_update`, NAVER DLoop (`DLoopSpeculativeDrafter<D>`), `RecurrentKvCacheMode::{PerLoop, LastLoop}`, CDB / LoopFold / LoopCache, `DepthDistillationTrainer` & Dory 2.0 | `synop-hal`, `synop-compute`, `synop-nn`, `synop-serve::exec::cross_loop`, `synop-framework::distill` |
+| [Concept — Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](concepts/multimodal-looped-diffusion-and-physical-ai.md) | 6-domain framework: Diffusion (`MeanFlow`, `Shortcut/SCFM`, `GRPO-Guard`, `TaylorSeer`, `Sage`), Looped Diffusion (`LoopedDiTBlock`, `DualLoopStateCarry`, `LatentCycleShift`), `Intern-S2-Mobius` (`SharedMemoryFfnPool`, `ViR`/`HiCo`/`DvD`/`CascadeRL`), Streaming ASR (`TDT`, `Ergodic`, `DelayedStreams`, `-WER`), Video/World (`Radial`, `SVG2`, `FramePack`, `CausVid`), Physical AI (`FAST DCT`, `RTC`, `AsyncDualSystemCoordinator`, `V-JEPA 2`, `ReinFlow`, `FQL`) | `synop-hal`, `synop-compute`, `synop-nn`, `synop-vision`, `synop-audio`, `synop-serve`, `synop-framework` |
 
 ### Per-Language Manuals & Runnable Examples (All 7 Zero-Dependency Host Languages)
 
 | Language | Zero-Dep Guarantee | Runnable Example(s) | Platform Manual (KO / EN) | Architecture Spec |
 | :--- | :--- | :--- | :--- | :--- |
 | **Rust 1.85+** | 20 core/FFI/xtask crates `ZERO_EXT` | [examples/looped_quant_decision_dloop.rs](../examples/looped_quant_decision_dloop.rs) · [examples/mnist_train.rs](../examples/mnist_train.rs) | [Rust (KO)](i18n/ko/tutorials/platforms/rust.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [00-constitution.md](architecture/00-constitution.md) |
-| **Python 3.11+** | 0 NumPy / 0 PyTorch / 0 SciPy | [examples/python/05_quant_decision_looped_dloop.py](../examples/python/05_quant_decision_looped_dloop.py) · [examples/python/01_mnist_basics.py](../examples/python/01_mnist_basics.py) | [Python (KO)](i18n/ko/tutorials/platforms/python.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [06-component-architecture.md](architecture/06-component-architecture.md) |
+| **Python 3.11+** | 0 NumPy / 0 PyTorch / 0 SciPy | [examples/python/multimodal_6domains_quickstart.py](../examples/python/multimodal_6domains_quickstart.py) · [examples/python/05_quant_decision_looped_dloop.py](../examples/python/05_quant_decision_looped_dloop.py) · [examples/python/01_mnist_basics.py](../examples/python/01_mnist_basics.py) | [Python (KO)](i18n/ko/tutorials/platforms/python.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [06-component-architecture.md](architecture/06-component-architecture.md) |
 | **TypeScript / Node 20+** | 0 runtime npm deps (`Node-API v9`) | [examples/typescript/looped_decision_dloop.ts](../examples/typescript/looped_decision_dloop.ts) · [examples/typescript/minimal_inference.ts](../examples/typescript/minimal_inference.ts) | [TypeScript (KO)](i18n/ko/tutorials/platforms/typescript-node.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [05-deployment-architecture.md](architecture/05-deployment-architecture.md) |
 | **C99 & C++20 / UE5** | 0 external C/C++ libs (`-fno-exceptions`) | [examples/cpp/c99_quickstart.c](../examples/cpp/c99_quickstart.c) · [examples/cpp/cpp20_quant_decision_dloop.cpp](../examples/cpp/cpp20_quant_decision_dloop.cpp) | [C++20 / C99 (KO)](i18n/ko/tutorials/platforms/cpp-and-c99.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [03-model-serve-translate.md](architecture/03-model-serve-translate.md) |
 | **C# / .NET 8 / Unity** | 0 NuGet runtime packages (`netstandard2.1`) | [examples/csharp/Program.cs](../examples/csharp/Program.cs) · [examples/unity/SynopTextureClassifier.cs](../examples/unity/SynopTextureClassifier.cs) | [C# / .NET (KO)](i18n/ko/tutorials/platforms/csharp-dotnet.md) · [08 Interop (EN)](guides/08-polyglot-interop-and-engines.md) | [11-csharp-unity-interop.md](architecture/11-csharp-unity-interop.md) |
@@ -121,7 +122,7 @@ flowchart TD
     subgraph L456["Layers 4–6 — Models, Serving & Universal RL"]
         MOD["synop-model"]
         SRV["synop-serve"]
-        FW["synop-framework (24 Live Trainers, RLCD & Depth Distill)"]
+        FW["synop-framework (31 Live Trainers: 15 RL + 11 Distill + 4 Align + 1 SFT)"]
         MOD --> NN
         SRV --> MOD
         FW --> NN
@@ -130,7 +131,7 @@ flowchart TD
 
     subgraph Interop["Interop Axes 1 & 2"]
         TR["synop-translate (Central Hub Transpiler)"]
-        FFI["synop-ffi (1,842 C99 Symbols, 185 PODs)"]
+        FFI["synop-ffi (1,857 C99 Symbols, 193 PODs)"]
         NODE["synop-node (Node-API v9)"]
         FAC["synop (Root Facade + PyO3)"]
         TR --> MOD
@@ -149,7 +150,8 @@ flowchart TD
 - **New to SynOP?** Start with [01 — Getting Started](guides/01-getting-started.md) → [02 — Safety & Numeric Integrity](guides/02-safety-and-numeric-integrity.md).
 - **Migrating models between PyTorch, HuggingFace, JAX/Flax, and SynOP?** Read [07 — SynOP Central Hub Transpiler & Source Rewriter](guides/07-synop-central-hub-transpiler.md).
 - **Debugging gradients, Jacobians, or training stability?** Read [06 — Deep Diagnostics Suite](guides/06-deep-diagnostics-suite.md).
-- **Training RL / RLVR / Diffusion / Video / Audio-LM / Control policies?** Read [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md).
+- **Training RL / RLVR / Diffusion / Video / Audio-LM / Physical AI / Robotics policies?** Read [05 — Universal RL & Post-Training](guides/05-universal-rl-and-post-training.md).
 - **Building System-1 calibrated classifiers, escalators, or RLCD trainers?** Read [Calibrated System-1 Decisions & RLCD](concepts/calibrated-decisions-and-rlcd.md).
 - **Accelerating looped transformers, Dory 2.0, NAVER DLoop speculation, or Elastic Depth Distillation?** Read [Looped Models & DLoop Acceleration](concepts/looped-models-and-dloop-acceleration.md).
+- **Building Multimodal, Looped Diffusion, Intern-S2-Mobius, Streaming ASR, Video/World Models, or 200 Hz Physical AI VLA systems?** Read [Multimodal, Looped Diffusion, Intern-S2-Mobius & Physical AI](concepts/multimodal-looped-diffusion-and-physical-ai.md).
 - **Embedding SynOP in C++, Unreal Engine 5, Unity, Android, iOS, Go, or TypeScript?** Read [08 — Polyglot Interop & Game/Mobile Engines](guides/08-polyglot-interop-and-engines.md).

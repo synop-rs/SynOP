@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 from synop._core import compute as _compute
 from synop.amp import get_autocast_dtype as _get_autocast_dtype
@@ -402,6 +402,122 @@ def adaptive_delta_state_update(
     return _compute.adaptive_delta_state_update(state, proposal, gate_logits, base_alpha_raw)
 
 
+def radial_spatiotemporal_attn(
+    q: Tensor,
+    k: Tensor,
+    v: Tensor,
+    frames: int,
+    spatial_tokens: int,
+    base_band_width: int,
+    causal_temporal: bool = False,
+) -> tuple[Tensor, float]:
+    """Hierarchical O(N log N) radial spatiotemporal sparse attention over 3D `(T, S)` sequences."""
+    out, density = _compute.radial_spatiotemporal_attn(
+        q,
+        k,
+        v,
+        int(frames),
+        int(spatial_tokens),
+        int(base_band_width),
+        causal_temporal=bool(causal_temporal),
+    )
+    return out, float(density)
+
+
+def svg2_semantic_block_sparse_attn(
+    q: Tensor,
+    k: Tensor,
+    v: Tensor,
+    num_clusters: int,
+    top_k_clusters: int,
+    kmeans_iters: int = 4,
+    causal: bool = False,
+) -> tuple[Tensor, float]:
+    """Deterministic semantic k-means permutation + centroid-routed block-sparse attention (SVG2)."""
+    out, density = _compute.svg2_semantic_block_sparse_attn(
+        q,
+        k,
+        v,
+        int(num_clusters),
+        int(top_k_clusters),
+        kmeans_iters=int(kmeans_iters),
+        causal=bool(causal),
+    )
+    return out, float(density)
+
+
+def sage_smooth_quant_attn(
+    q: Tensor,
+    k: Tensor,
+    v: Tensor,
+    block_size: int = 16,
+    causal: bool = False,
+) -> Tensor:
+    """Outlier-smoothed per-block symmetric INT8 quantized attention (SageAttention)."""
+    return _compute.sage_smooth_quant_attn(
+        q,
+        k,
+        v,
+        block_size=int(block_size),
+        causal=bool(causal),
+    )
+
+
+def tdt_transducer_forward_loss(
+    token_logits: Tensor,
+    duration_logits: Tensor,
+    targets: Sequence[Sequence[int]],
+    input_lengths: Sequence[int],
+    durations: Sequence[int],
+    blank_id: int = 0,
+) -> float:
+    """Exact log-space Token-and-Duration Transducer (TDT) forward negative log-likelihood loss."""
+    return float(
+        _compute.tdt_transducer_forward_loss(
+            token_logits,
+            duration_logits,
+            [[int(tok) for tok in seq] for seq in targets],
+            [int(length) for length in input_lengths],
+            [int(dur) for dur in durations],
+            blank_id=int(blank_id),
+        )
+    )
+
+
+def tdt_greedy_decode(
+    token_logits: Tensor,
+    duration_logits: Tensor,
+    durations: Sequence[int],
+    blank_id: int = 0,
+    max_symbols_per_step: int = 10,
+) -> tuple[list[int], list[int], int]:
+    """Single-utterance Token-and-Duration Transducer greedy decoding with multi-frame skipping."""
+    tokens, timestamps, skipped = _compute.tdt_greedy_decode(
+        token_logits,
+        duration_logits,
+        [int(dur) for dur in durations],
+        blank_id=int(blank_id),
+        max_symbols_per_step=int(max_symbols_per_step),
+    )
+    return list(tokens), list(timestamps), int(skipped)
+
+
+def fast_dct_action_encode(
+    actions: Tensor,
+    scale: float = 10.0,
+) -> tuple[Tensor, Tensor]:
+    """Orthonormal Type-II DCT action-chunk encoder along horizon axis `H` of `[B, H, A]`."""
+    return _compute.fast_dct_action_encode(actions, scale=float(scale))
+
+
+def fast_dct_action_decode(
+    tokens: Tensor,
+    scale: float = 10.0,
+) -> Tensor:
+    """Dequantization + orthonormal Type-III IDCT action-chunk decoder along horizon axis `H`."""
+    return _compute.fast_dct_action_decode(tokens, scale=float(scale))
+
+
 __all__ = [
     "Generator",
     "promote_dtypes",
@@ -629,4 +745,11 @@ __all__ = [
     "gated_deltaproduct_recurrence",
     "adaln_rmsnorm",
     "adaptive_delta_state_update",
+    "radial_spatiotemporal_attn",
+    "svg2_semantic_block_sparse_attn",
+    "sage_smooth_quant_attn",
+    "tdt_transducer_forward_loss",
+    "tdt_greedy_decode",
+    "fast_dct_action_encode",
+    "fast_dct_action_decode",
 ]

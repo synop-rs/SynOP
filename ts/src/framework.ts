@@ -5,6 +5,7 @@ import {
   type CheckpointSnapshotObj,
   type ClipL2Result,
   type DepthDistillationStepResult,
+  type MeanFlowStepResult,
   type NativeCallbackChainHandle,
   type NativeGradAccumControllerHandle,
   type NativeHistoryCallbackHandle,
@@ -45,6 +46,33 @@ export interface DepthDistillationOptions {
   targetToken?: number | null;
 }
 
+export interface MeanFlowOptions {
+  adaptiveP?: number;
+  adaptiveC?: number;
+  jvpClipNorm?: number | null;
+}
+
+export interface ShortcutScfmOptions {
+  sBase?: readonly number[] | null;
+  vTrue?: readonly number[] | null;
+  cumulativeTarget?: readonly number[] | null;
+  scWeight?: number;
+  fmWeight?: number;
+  cumulativeWeight?: number;
+}
+
+export interface ShortcutScfmStepResult {
+  t: number;
+  stepSizeD: number;
+  sTarget: number[];
+  scLoss: number;
+  fmLoss: number;
+  cumulativeLoss: number;
+  totalLoss: number;
+  dS2d: number[];
+  dSBase: number[] | null;
+}
+
 export type {
   CheckpointMetricEntry,
   CheckpointParamEntry,
@@ -52,6 +80,7 @@ export type {
   ClipL2Result,
   DepthDistillationStepResult,
   FrameworkRuntimeCatalogInfo,
+  MeanFlowStepResult,
   StepHistoryItem,
   StepSummaryInfo,
   TrainRunSummaryInfo,
@@ -342,4 +371,55 @@ export function depthDistillationStep(
     opts?.anchorLogits ? [...opts.anchorLogits] : null,
     opts?.targetToken ?? null,
   );
+}
+
+// ============================================================================
+// MeanFlow & Shortcut/SCFM Diffusion/Flow Velocity Distillation
+// ============================================================================
+
+export function meanFlowStep(
+  uPred: readonly number[],
+  vT: readonly number[],
+  jvpDuDt: readonly number[],
+  r: number,
+  t: number,
+  opts?: MeanFlowOptions,
+): MeanFlowStepResult {
+  return native.frameworkMeanFlowStep(
+    [...uPred],
+    [...vT],
+    [...jvpDuDt],
+    r,
+    t,
+    opts?.adaptiveP ?? null,
+    opts?.adaptiveC ?? null,
+    opts?.jvpClipNorm ?? null,
+  );
+}
+
+export function shortcutScfmStep(
+  s2d: readonly number[],
+  s1: readonly number[],
+  s2: readonly number[],
+  t: number,
+  stepSizeD: number,
+  opts?: ShortcutScfmOptions,
+): ShortcutScfmStepResult {
+  const res = native.frameworkShortcutScfmStep(
+    [...s2d],
+    [...s1],
+    [...s2],
+    t,
+    stepSizeD,
+    opts?.sBase ? [...opts.sBase] : null,
+    opts?.vTrue ? [...opts.vTrue] : null,
+    opts?.cumulativeTarget ? [...opts.cumulativeTarget] : null,
+    opts?.scWeight ?? null,
+    opts?.fmWeight ?? null,
+    opts?.cumulativeWeight ?? null,
+  );
+  return {
+    ...res,
+    dSBase: res.dSBase ?? null,
+  };
 }

@@ -419,10 +419,13 @@ impl PyImplicitIftSolver {
     #[new]
     #[pyo3(signature = (max_fwd_iters=200, fwd_tol=1e-6))]
     fn new(max_fwd_iters: usize, fwd_tol: f64) -> Self {
-        let mut inner = ImplicitIftSolver::default();
-        inner.max_fwd_iters = max_fwd_iters;
-        inner.fwd_tol = fwd_tol;
-        Self { inner }
+        Self {
+            inner: ImplicitIftSolver {
+                max_fwd_iters,
+                fwd_tol,
+                ..Default::default()
+            },
+        }
     }
 
  /// Finds fixed point `z* = g(z*)` returning `(z_star, iterations, residual)`.
@@ -644,7 +647,7 @@ pub(super) fn clip_and_verify_grads(grads: Vec<PyRefMut<'_, PyTensor>>, max_norm
     let verified = synop_math::VerifiedGrads::clip_and_verify(&ctx, &mut owned, max_pos)
         .map_err(|e| PyRuntimeError::new_err(format!("clip_and_verify_grads: {e}")))?;
     let total_norm = verified.total_norm().get();
-    for (mut py_g, new_g) in grads.into_iter().zip(owned.into_iter()) {
+    for (mut py_g, new_g) in grads.into_iter().zip(owned) {
         py_g.inner = new_g;
     }
     Ok(total_norm)

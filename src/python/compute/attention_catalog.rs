@@ -410,6 +410,7 @@ pub(super) fn py_compute_kernel_catalog<'py>(py: Python<'py>) -> PyResult<Bound<
         synop_compute::flash_attn_fa4_blackwell_tcgen05_bf16 as fn(&_, &_) -> _,
     );
     let _ = _fns;
+    #[allow(clippy::type_complexity)]
     let _typed_ops: (
         fn(
             &synop_compute::ComputeContext,

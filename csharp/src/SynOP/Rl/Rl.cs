@@ -778,6 +778,340 @@ namespace SynOP.Rl
         }
     }
 
+    /// <summary>Managed snapshot mirroring `SynopMeanFlowResult` (64B C99 POD).</summary>
+    public readonly struct MeanFlowResult
+    {
+        public readonly double R;
+        public readonly double T;
+        public readonly double IntervalSpan;
+        public readonly double AdaptiveWeight;
+        public readonly double MseLoss;
+        public readonly double Loss;
+        public readonly double EffectivePotentialLoss;
+        public readonly double OneStepNfeResidual;
+
+        internal MeanFlowResult(SynopMeanFlowResult raw)
+        {
+            R = raw.R;
+            T = raw.T;
+            IntervalSpan = raw.IntervalSpan;
+            AdaptiveWeight = raw.AdaptiveWeight;
+            MseLoss = raw.MseLoss;
+            Loss = raw.Loss;
+            EffectivePotentialLoss = raw.EffectivePotentialLoss;
+            OneStepNfeResidual = raw.OneStepNfeResidual;
+        }
+    }
+
+    /// <summary>Result returned by `RlOps.MeanFlowStep()`.</summary>
+    public readonly struct MeanFlowStepOutput
+    {
+        public readonly MeanFlowResult Result;
+        public readonly double[] UTarget;
+        public readonly double[] DUPred;
+
+        public MeanFlowStepOutput(MeanFlowResult result, double[] uTarget, double[] dUPred)
+        {
+            Result = result;
+            UTarget = uTarget;
+            DUPred = dUPred;
+        }
+    }
+
+    /// <summary>Managed snapshot mirroring `SynopShortcutScfmResult` (48B C99 POD).</summary>
+    public readonly struct ShortcutScfmResult
+    {
+        public readonly double T;
+        public readonly double StepSizeD;
+        public readonly double ScLoss;
+        public readonly double FmLoss;
+        public readonly double CumulativeLoss;
+        public readonly double TotalLoss;
+
+        internal ShortcutScfmResult(SynopShortcutScfmResult raw)
+        {
+            T = raw.T;
+            StepSizeD = raw.StepSizeD;
+            ScLoss = raw.ScLoss;
+            FmLoss = raw.FmLoss;
+            CumulativeLoss = raw.CumulativeLoss;
+            TotalLoss = raw.TotalLoss;
+        }
+    }
+
+    /// <summary>Result returned by `RlOps.ShortcutScfmStep()`.</summary>
+    public readonly struct ShortcutScfmStepOutput
+    {
+        public readonly ShortcutScfmResult Result;
+        public readonly double[] STarget;
+        public readonly double[] DS2d;
+        public readonly double[] DSBase;
+
+        public ShortcutScfmStepOutput(
+            ShortcutScfmResult result,
+            double[] sTarget,
+            double[] dS2d,
+            double[] dSBase)
+        {
+            Result = result;
+            STarget = sTarget;
+            DS2d = dS2d;
+            DSBase = dSBase;
+        }
+    }
+
+    /// <summary>Managed config mirroring `SynopGrpoGuardConfig` (40B C99 POD).</summary>
+    public readonly struct GrpoGuardConfig
+    {
+        public readonly double TargetStd;
+        public readonly double VarianceEps;
+        public readonly double EpsLow;
+        public readonly double EpsHigh;
+        public readonly bool CenterLogRatios;
+        public readonly bool AlwaysNormalize;
+
+        public GrpoGuardConfig(
+            double targetStd = 0.2,
+            double varianceEps = 1e-8,
+            double epsLow = 0.2,
+            double epsHigh = 0.28,
+            bool centerLogRatios = false,
+            bool alwaysNormalize = false)
+        {
+            TargetStd = targetStd;
+            VarianceEps = varianceEps;
+            EpsLow = epsLow;
+            EpsHigh = epsHigh;
+            CenterLogRatios = centerLogRatios;
+            AlwaysNormalize = alwaysNormalize;
+        }
+
+        public static GrpoGuardConfig Default => new GrpoGuardConfig(targetStd: 0.2);
+
+        internal SynopGrpoGuardConfig ToNative()
+        {
+            SynopGrpoGuardConfig raw = default;
+            raw.TargetStd = TargetStd;
+            raw.VarianceEps = VarianceEps;
+            raw.EpsLow = EpsLow;
+            raw.EpsHigh = EpsHigh;
+            raw.CenterLogRatios = CenterLogRatios ? (byte)1 : (byte)0;
+            raw.AlwaysNormalize = AlwaysNormalize ? (byte)1 : (byte)0;
+            return raw;
+        }
+    }
+
+    /// <summary>Managed snapshot mirroring `SynopGrpoGuardResult` (32B C99 POD).</summary>
+    public readonly struct GrpoGuardResult
+    {
+        public readonly double RawMean;
+        public readonly double RawStd;
+        public readonly double NormalizationScale;
+        public readonly double ClipFraction;
+
+        internal GrpoGuardResult(SynopGrpoGuardResult raw)
+        {
+            RawMean = raw.RawMean;
+            RawStd = raw.RawStd;
+            NormalizationScale = raw.NormalizationScale;
+            ClipFraction = raw.ClipFraction;
+        }
+    }
+
+    /// <summary>Result returned by `RlOps.GrpoGuardRegulatedRatio()`.</summary>
+    public readonly struct GrpoGuardOutput
+    {
+        public readonly GrpoGuardResult Result;
+        public readonly double[] NormalizedLogRatios;
+        public readonly double[] UnclippedRatios;
+        public readonly double[] RegulatedRatios;
+
+        public GrpoGuardOutput(
+            GrpoGuardResult result,
+            double[] normalizedLogRatios,
+            double[] unclippedRatios,
+            double[] regulatedRatios)
+        {
+            Result = result;
+            NormalizedLogRatios = normalizedLogRatios;
+            UnclippedRatios = unclippedRatios;
+            RegulatedRatios = regulatedRatios;
+        }
+    }
+
+    /// <summary>Managed config mirroring `SynopReinFlowConfig` (56B C99 POD).</summary>
+    public readonly struct ReinFlowConfig
+    {
+        public readonly double ClipLow;
+        public readonly double ClipHigh;
+        public readonly double EntropyCoef;
+        public readonly double KlBeta;
+        public readonly double MinLogSigma;
+        public readonly double MaxLogSigma;
+        public readonly KlKind KlKind;
+        public readonly bool UseDrGrpo;
+
+        public ReinFlowConfig(
+            double clipLow = 0.2,
+            double clipHigh = 0.2,
+            double entropyCoef = 0.01,
+            double klBeta = 0.02,
+            double minLogSigma = -10.0,
+            double maxLogSigma = 2.0,
+            KlKind klKind = KlKind.K3,
+            bool useDrGrpo = false)
+        {
+            ClipLow = clipLow;
+            ClipHigh = clipHigh;
+            EntropyCoef = entropyCoef;
+            KlBeta = klBeta;
+            MinLogSigma = minLogSigma;
+            MaxLogSigma = maxLogSigma;
+            KlKind = klKind;
+            UseDrGrpo = useDrGrpo;
+        }
+
+        public static ReinFlowConfig Default => new ReinFlowConfig(clipLow: 0.2);
+
+        internal SynopReinFlowConfig ToNative()
+        {
+            SynopReinFlowConfig raw = default;
+            raw.ClipLow = ClipLow;
+            raw.ClipHigh = ClipHigh;
+            raw.EntropyCoef = EntropyCoef;
+            raw.KlBeta = KlBeta;
+            raw.MinLogSigma = MinLogSigma;
+            raw.MaxLogSigma = MaxLogSigma;
+            raw.KlKind = (uint)KlKind;
+            raw.UseDrGrpo = UseDrGrpo ? (byte)1 : (byte)0;
+            return raw;
+        }
+    }
+
+    /// <summary>Managed snapshot mirroring `SynopReinFlowResult` (64B C99 POD).</summary>
+    public readonly struct ReinFlowResult
+    {
+        public readonly double TotalLogProb;
+        public readonly double ImportanceRatio;
+        public readonly double PolicyLoss;
+        public readonly double Entropy;
+        public readonly double KlLoss;
+        public readonly double ApproxKl;
+        public readonly double TotalLoss;
+        public readonly bool Clipped;
+
+        internal ReinFlowResult(SynopReinFlowResult raw)
+        {
+            TotalLogProb = raw.TotalLogProb;
+            ImportanceRatio = raw.ImportanceRatio;
+            PolicyLoss = raw.PolicyLoss;
+            Entropy = raw.Entropy;
+            KlLoss = raw.KlLoss;
+            ApproxKl = raw.ApproxKl;
+            TotalLoss = raw.TotalLoss;
+            Clipped = raw.Clipped != 0;
+        }
+    }
+
+    /// <summary>Result returned by `RlOps.ReinFlowStepLoss()`.</summary>
+    public readonly struct ReinFlowStepOutput
+    {
+        public readonly ReinFlowResult Result;
+        public readonly double[] PerStepLogProbs;
+        public readonly double[] DMuFlat;
+        public readonly double[] DLogSigmaFlat;
+
+        public ReinFlowStepOutput(
+            ReinFlowResult result,
+            double[] perStepLogProbs,
+            double[] dMuFlat,
+            double[] dLogSigmaFlat)
+        {
+            Result = result;
+            PerStepLogProbs = perStepLogProbs;
+            DMuFlat = dMuFlat;
+            DLogSigmaFlat = dLogSigmaFlat;
+        }
+    }
+
+    /// <summary>Managed config mirroring `SynopFqlConfig` (40B C99 POD).</summary>
+    public readonly struct FqlConfig
+    {
+        public readonly double Gamma;
+        public readonly double AlphaDistill;
+        public readonly double BcWeight;
+        public readonly double CriticWeight;
+        public readonly double ActorWeight;
+
+        public FqlConfig(
+            double gamma = 0.99,
+            double alphaDistill = 10.0,
+            double bcWeight = 1.0,
+            double criticWeight = 1.0,
+            double actorWeight = 1.0)
+        {
+            Gamma = gamma;
+            AlphaDistill = alphaDistill;
+            BcWeight = bcWeight;
+            CriticWeight = criticWeight;
+            ActorWeight = actorWeight;
+        }
+
+        public static FqlConfig Default => new FqlConfig(gamma: 0.99);
+
+        internal SynopFqlConfig ToNative()
+        {
+            return new SynopFqlConfig
+            {
+                Gamma = Gamma,
+                AlphaDistill = AlphaDistill,
+                BcWeight = BcWeight,
+                CriticWeight = CriticWeight,
+                ActorWeight = ActorWeight,
+            };
+        }
+    }
+
+    /// <summary>Managed snapshot mirroring `SynopFqlResult` (64B C99 POD).</summary>
+    public readonly struct FqlResult
+    {
+        public readonly double BcLoss;
+        public readonly double TdTarget;
+        public readonly double TdError;
+        public readonly double CriticLoss;
+        public readonly double DistillMse;
+        public readonly double ActorLoss;
+        public readonly double TotalLoss;
+        public readonly double DQPred;
+
+        internal FqlResult(SynopFqlResult raw)
+        {
+            BcLoss = raw.BcLoss;
+            TdTarget = raw.TdTarget;
+            TdError = raw.TdError;
+            CriticLoss = raw.CriticLoss;
+            DistillMse = raw.DistillMse;
+            ActorLoss = raw.ActorLoss;
+            TotalLoss = raw.TotalLoss;
+            DQPred = raw.DQPred;
+        }
+    }
+
+    /// <summary>Result returned by `RlOps.FqlStep()`.</summary>
+    public readonly struct FqlStepOutput
+    {
+        public readonly FqlResult Result;
+        public readonly double[] DVPred;
+        public readonly double[] DA1Step;
+
+        public FqlStepOutput(FqlResult result, double[] dVPred, double[] dA1Step)
+        {
+            Result = result;
+            DVPred = dVPred;
+            DA1Step = dA1Step;
+        }
+    }
+
     public readonly struct PreferenceLossResult
     {
         public readonly PreferenceLossSummary Summary;
@@ -3069,6 +3403,397 @@ namespace SynOP.Rl
                     ? SynopResult<DepthDistillationOutput>.Ok(
                         new DepthDistillationOutput(new DepthDistillationSummary(raw), grads))
                     : SynopResult<DepthDistillationOutput>.FromLastError(st);
+            }
+        }
+
+        // --- 13. Multimodal & Physical AI Distillation / RL Primitives ---
+
+        public static unsafe SynopResult<MeanFlowStepOutput> MeanFlowStep(
+            ReadOnlySpan<double> uPred,
+            ReadOnlySpan<double> vT,
+            ReadOnlySpan<double> jvpDuDt,
+            double r,
+            double t,
+            double adaptiveP = 1.0,
+            double adaptiveC = 1e-3,
+            double? jvpClipNorm = null,
+            bool computeVectors = true)
+        {
+            int dim = uPred.Length;
+            if (vT.Length != dim || jvpDuDt.Length != dim)
+            {
+                return SynopResult<MeanFlowStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "mean_flow_step requires uPred, vT, and jvpDuDt to have equal length");
+            }
+            double[] uTarget = (computeVectors && dim > 0) ? new double[dim] : Array.Empty<double>();
+            double[] dUPred = (computeVectors && dim > 0) ? new double[dim] : Array.Empty<double>();
+            SynopMeanFlowResult raw = default;
+            fixed (double* pU = uPred)
+            fixed (double* pV = vT)
+            fixed (double* pJvp = jvpDuDt)
+            fixed (double* pOutTarget = uTarget)
+            fixed (double* pOutGrad = dUPred)
+            {
+                uint st = NativeMethodsRl.synop_mean_flow_step(
+                    uPred.IsEmpty ? null : pU,
+                    vT.IsEmpty ? null : pV,
+                    jvpDuDt.IsEmpty ? null : pJvp,
+                    (nuint)dim,
+                    r,
+                    t,
+                    adaptiveP,
+                    adaptiveC,
+                    jvpClipNorm.HasValue ? (byte)1 : (byte)0,
+                    jvpClipNorm.GetValueOrDefault(0.0),
+                    (computeVectors && dim > 0) ? pOutTarget : null,
+                    (computeVectors && dim > 0) ? pOutGrad : null,
+                    &raw);
+                return st == 0u
+                    ? SynopResult<MeanFlowStepOutput>.Ok(
+                        new MeanFlowStepOutput(new MeanFlowResult(raw), uTarget, dUPred))
+                    : SynopResult<MeanFlowStepOutput>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<ShortcutScfmStepOutput> ShortcutScfmStep(
+            ReadOnlySpan<double> s2d,
+            ReadOnlySpan<double> s1,
+            ReadOnlySpan<double> s2,
+            double t,
+            double stepSizeD,
+            ReadOnlySpan<double> fmSBase = default,
+            ReadOnlySpan<double> fmVTrue = default,
+            ReadOnlySpan<double> cumulativeTarget = default,
+            double scWeight = 1.0,
+            double fmWeight = 1.0,
+            double cumulativeWeight = 0.0,
+            bool computeVectors = true)
+        {
+            int dim = s2d.Length;
+            if (s1.Length != dim || s2.Length != dim)
+            {
+                return SynopResult<ShortcutScfmStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "shortcut_scfm_step requires s2d, s1, and s2 to have equal length");
+            }
+            if (!fmSBase.IsEmpty && fmSBase.Length != dim)
+            {
+                return SynopResult<ShortcutScfmStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "fmSBase length must match s2d length");
+            }
+            if (!fmVTrue.IsEmpty && fmVTrue.Length != dim)
+            {
+                return SynopResult<ShortcutScfmStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "fmVTrue length must match s2d length");
+            }
+            if (!cumulativeTarget.IsEmpty && cumulativeTarget.Length != dim)
+            {
+                return SynopResult<ShortcutScfmStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "cumulativeTarget length must match s2d length");
+            }
+
+            double[] sTarget = (computeVectors && dim > 0) ? new double[dim] : Array.Empty<double>();
+            double[] dS2d = (computeVectors && dim > 0) ? new double[dim] : Array.Empty<double>();
+            double[] dSBase = (computeVectors && dim > 0) ? new double[dim] : Array.Empty<double>();
+            SynopShortcutScfmResult raw = default;
+
+            fixed (double* pS2d = s2d)
+            fixed (double* pS1 = s1)
+            fixed (double* pS2 = s2)
+            fixed (double* pFmBase = fmSBase)
+            fixed (double* pFmV = fmVTrue)
+            fixed (double* pCum = cumulativeTarget)
+            fixed (double* pOutTarget = sTarget)
+            fixed (double* pOutDS2d = dS2d)
+            fixed (double* pOutDSBase = dSBase)
+            {
+                uint st = NativeMethodsRl.synop_shortcut_scfm_step(
+                    s2d.IsEmpty ? null : pS2d,
+                    s1.IsEmpty ? null : pS1,
+                    s2.IsEmpty ? null : pS2,
+                    (nuint)dim,
+                    t,
+                    stepSizeD,
+                    fmSBase.IsEmpty ? null : pFmBase,
+                    fmVTrue.IsEmpty ? null : pFmV,
+                    cumulativeTarget.IsEmpty ? null : pCum,
+                    scWeight,
+                    fmWeight,
+                    cumulativeWeight,
+                    (computeVectors && dim > 0) ? pOutTarget : null,
+                    (computeVectors && dim > 0) ? pOutDS2d : null,
+                    (computeVectors && dim > 0) ? pOutDSBase : null,
+                    &raw);
+                return st == 0u
+                    ? SynopResult<ShortcutScfmStepOutput>.Ok(
+                        new ShortcutScfmStepOutput(new ShortcutScfmResult(raw), sTarget, dS2d, dSBase))
+                    : SynopResult<ShortcutScfmStepOutput>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<GrpoGuardOutput> GrpoGuardRegulatedRatio(
+            ReadOnlySpan<double> groupLogRatios,
+            GrpoGuardConfig? config = null,
+            bool computeVectors = true)
+        {
+            int n = groupLogRatios.Length;
+            double[] normLr = (computeVectors && n > 0) ? new double[n] : Array.Empty<double>();
+            double[] unclipped = (computeVectors && n > 0) ? new double[n] : Array.Empty<double>();
+            double[] regulated = (computeVectors && n > 0) ? new double[n] : Array.Empty<double>();
+            SynopGrpoGuardConfig cfgNative = config.HasValue ? config.Value.ToNative() : default;
+            SynopGrpoGuardResult raw = default;
+
+            fixed (double* pIn = groupLogRatios)
+            fixed (double* pNorm = normLr)
+            fixed (double* pUnclip = unclipped)
+            fixed (double* pReg = regulated)
+            {
+                uint st = NativeMethodsRl.synop_grpo_guard_regulated_ratio(
+                    groupLogRatios.IsEmpty ? null : pIn,
+                    (nuint)n,
+                    config.HasValue ? &cfgNative : null,
+                    (computeVectors && n > 0) ? pNorm : null,
+                    (computeVectors && n > 0) ? pUnclip : null,
+                    (computeVectors && n > 0) ? pReg : null,
+                    &raw);
+                return st == 0u
+                    ? SynopResult<GrpoGuardOutput>.Ok(
+                        new GrpoGuardOutput(new GrpoGuardResult(raw), normLr, unclipped, regulated))
+                    : SynopResult<GrpoGuardOutput>.FromLastError(st);
+            }
+        }
+
+        private static void PackUtf8StringList(
+            IReadOnlyList<string> words,
+            out byte[] blob,
+            out int[] offsets,
+            out bool[] isNull)
+        {
+            int count = words.Count;
+            if (count == 0)
+            {
+                blob = Array.Empty<byte>();
+                offsets = Array.Empty<int>();
+                isNull = Array.Empty<bool>();
+                return;
+            }
+            offsets = new int[count];
+            isNull = new bool[count];
+            int totalBytes = 0;
+            for (int i = 0; i < count; i++)
+            {
+                string? s = words[i];
+                if (s == null)
+                {
+                    isNull[i] = true;
+                }
+                else
+                {
+                    totalBytes += (s.Length > 0 ? Encoding.UTF8.GetByteCount(s) : 0) + 1;
+                }
+            }
+            blob = new byte[totalBytes > 0 ? totalBytes : 1];
+            int cursor = 0;
+            for (int i = 0; i < count; i++)
+            {
+                if (isNull[i])
+                {
+                    offsets[i] = -1;
+                    continue;
+                }
+                offsets[i] = cursor;
+                string s = words[i];
+                if (s.Length > 0)
+                {
+                    cursor += Encoding.UTF8.GetBytes(s, 0, s.Length, blob, cursor);
+                }
+                blob[cursor++] = 0;
+            }
+        }
+
+        public static unsafe SynopResult<double> NegativeWerReward(
+            IReadOnlyList<string> referenceWords,
+            IReadOnlyList<string> hypothesisWords)
+        {
+            if (referenceWords == null)
+            {
+                return SynopResult<double>.Err(SynopStatus.ErrNullPointer, "referenceWords is null");
+            }
+            if (hypothesisWords == null)
+            {
+                return SynopResult<double>.Err(SynopStatus.ErrNullPointer, "hypothesisWords is null");
+            }
+
+            int refCount = referenceWords.Count;
+            int hypCount = hypothesisWords.Count;
+            PackUtf8StringList(referenceWords, out byte[] refBlob, out int[] refOffsets, out bool[] refIsNull);
+            PackUtf8StringList(hypothesisWords, out byte[] hypBlob, out int[] hypOffsets, out bool[] hypIsNull);
+
+            IntPtr[] refPtrs = refCount > 0 ? new IntPtr[refCount] : Array.Empty<IntPtr>();
+            IntPtr[] hypPtrs = hypCount > 0 ? new IntPtr[hypCount] : Array.Empty<IntPtr>();
+            double reward = 0.0;
+
+            fixed (byte* pRefBlob = refBlob)
+            fixed (byte* pHypBlob = hypBlob)
+            fixed (IntPtr* pRefPtrs = refPtrs)
+            fixed (IntPtr* pHypPtrs = hypPtrs)
+            {
+                for (int i = 0; i < refCount; i++)
+                {
+                    refPtrs[i] = refIsNull[i] ? IntPtr.Zero : (IntPtr)(pRefBlob + refOffsets[i]);
+                }
+                for (int i = 0; i < hypCount; i++)
+                {
+                    hypPtrs[i] = hypIsNull[i] ? IntPtr.Zero : (IntPtr)(pHypBlob + hypOffsets[i]);
+                }
+                uint st = NativeMethodsRl.synop_negative_wer_reward(
+                    refCount == 0 ? null : (byte**)pRefPtrs,
+                    (nuint)refCount,
+                    hypCount == 0 ? null : (byte**)pHypPtrs,
+                    (nuint)hypCount,
+                    &reward);
+                return st == 0u
+                    ? SynopResult<double>.Ok(reward)
+                    : SynopResult<double>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<ReinFlowStepOutput> ReinFlowStepLoss(
+            ReadOnlySpan<double> muFlat,
+            ReadOnlySpan<double> logSigmaFlat,
+            ReadOnlySpan<double> nextActionsFlat,
+            nuint numSteps,
+            nuint actionDim,
+            double oldLogProb,
+            double advantage,
+            double? refLogProb = null,
+            ReinFlowConfig? config = null,
+            bool computeGradients = true)
+        {
+            ulong totalU64;
+            try
+            {
+                totalU64 = checked((ulong)numSteps * (ulong)actionDim);
+            }
+            catch (OverflowException)
+            {
+                return SynopResult<ReinFlowStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "numSteps * actionDim overflow");
+            }
+            if (totalU64 == 0UL || totalU64 > (ulong)int.MaxValue)
+            {
+                return SynopResult<ReinFlowStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "reinflow_step_loss requires positive numSteps and actionDim");
+            }
+            int total = (int)totalU64;
+            if (muFlat.Length != total || logSigmaFlat.Length != total || nextActionsFlat.Length != total)
+            {
+                return SynopResult<ReinFlowStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "muFlat, logSigmaFlat, and nextActionsFlat must have length numSteps * actionDim");
+            }
+
+            int stepsInt = checked((int)numSteps);
+            double[] perStepLps = computeGradients ? new double[stepsInt] : Array.Empty<double>();
+            double[] dMu = computeGradients ? new double[total] : Array.Empty<double>();
+            double[] dLs = computeGradients ? new double[total] : Array.Empty<double>();
+            SynopReinFlowConfig cfgNative = config.HasValue ? config.Value.ToNative() : default;
+            SynopReinFlowResult raw = default;
+
+            fixed (double* pMu = muFlat)
+            fixed (double* pLs = logSigmaFlat)
+            fixed (double* pAct = nextActionsFlat)
+            fixed (double* pStepLps = perStepLps)
+            fixed (double* pDMu = dMu)
+            fixed (double* pDLs = dLs)
+            {
+                uint st = NativeMethodsRl.synop_reinflow_step_loss(
+                    pMu,
+                    pLs,
+                    pAct,
+                    numSteps,
+                    actionDim,
+                    oldLogProb,
+                    advantage,
+                    refLogProb.HasValue ? (byte)1 : (byte)0,
+                    refLogProb.GetValueOrDefault(0.0),
+                    config.HasValue ? &cfgNative : null,
+                    computeGradients ? pStepLps : null,
+                    computeGradients ? pDMu : null,
+                    computeGradients ? pDLs : null,
+                    &raw);
+                return st == 0u
+                    ? SynopResult<ReinFlowStepOutput>.Ok(
+                        new ReinFlowStepOutput(new ReinFlowResult(raw), perStepLps, dMu, dLs))
+                    : SynopResult<ReinFlowStepOutput>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<FqlStepOutput> FqlStep(
+            ReadOnlySpan<double> vPred,
+            ReadOnlySpan<double> a0Noise,
+            ReadOnlySpan<double> a1Data,
+            ReadOnlySpan<double> a1Step,
+            ReadOnlySpan<double> aFlowSg,
+            ReadOnlySpan<double> dQDa,
+            double qPred,
+            double reward,
+            bool done,
+            double nextTargetQ,
+            double q1Step,
+            FqlConfig? config = null,
+            bool computeGradients = true)
+        {
+            int dim = vPred.Length;
+            if (a0Noise.Length != dim || a1Data.Length != dim ||
+                a1Step.Length != dim || aFlowSg.Length != dim || dQDa.Length != dim)
+            {
+                return SynopResult<FqlStepOutput>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "fql_step requires all 6 action vectors to have equal length");
+            }
+
+            double[] dVPred = (computeGradients && dim > 0) ? new double[dim] : Array.Empty<double>();
+            double[] dA1Step = (computeGradients && dim > 0) ? new double[dim] : Array.Empty<double>();
+            SynopFqlConfig cfgNative = config.HasValue ? config.Value.ToNative() : default;
+            SynopFqlResult raw = default;
+
+            fixed (double* pVP = vPred)
+            fixed (double* pA0 = a0Noise)
+            fixed (double* pA1 = a1Data)
+            fixed (double* pA1S = a1Step)
+            fixed (double* pAF = aFlowSg)
+            fixed (double* pDQ = dQDa)
+            fixed (double* pOutDVP = dVPred)
+            fixed (double* pOutDA1S = dA1Step)
+            {
+                uint st = NativeMethodsRl.synop_fql_step(
+                    vPred.IsEmpty ? null : pVP,
+                    a0Noise.IsEmpty ? null : pA0,
+                    a1Data.IsEmpty ? null : pA1,
+                    a1Step.IsEmpty ? null : pA1S,
+                    aFlowSg.IsEmpty ? null : pAF,
+                    dQDa.IsEmpty ? null : pDQ,
+                    (nuint)dim,
+                    qPred,
+                    reward,
+                    done ? (byte)1 : (byte)0,
+                    nextTargetQ,
+                    q1Step,
+                    config.HasValue ? &cfgNative : null,
+                    (computeGradients && dim > 0) ? pOutDVP : null,
+                    (computeGradients && dim > 0) ? pOutDA1S : null,
+                    &raw);
+                return st == 0u
+                    ? SynopResult<FqlStepOutput>.Ok(
+                        new FqlStepOutput(new FqlResult(raw), dVPred, dA1Step))
+                    : SynopResult<FqlStepOutput>.FromLastError(st);
             }
         }
     }

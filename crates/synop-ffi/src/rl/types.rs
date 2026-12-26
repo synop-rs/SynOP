@@ -485,6 +485,110 @@ pub struct SynopDepthDistillationResult {
     pub _pad: [u8; 7],
 }
 
+/// C99 POD output summary of `synop_mean_flow_step` (`64` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopMeanFlowResult {
+    pub r: f64,
+    pub t: f64,
+    pub interval_span: f64,
+    pub adaptive_weight: f64,
+    pub mse_loss: f64,
+    pub loss: f64,
+    pub effective_potential_loss: f64,
+    pub one_step_nfe_residual: f64,
+}
+
+/// C99 POD output summary of `synop_shortcut_scfm_step` (`48` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopShortcutScfmResult {
+    pub t: f64,
+    pub step_size_d: f64,
+    pub sc_loss: f64,
+    pub fm_loss: f64,
+    pub cumulative_loss: f64,
+    pub total_loss: f64,
+}
+
+/// C99 POD configuration for `synop_grpo_guard_regulated_ratio` (`40` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopGrpoGuardConfig {
+    pub target_std: f64,
+    pub variance_eps: f64,
+    pub eps_low: f64,
+    pub eps_high: f64,
+    pub center_log_ratios: u8,
+    pub always_normalize: u8,
+    pub _pad0: [u8; 6],
+}
+
+/// C99 POD output summary of `synop_grpo_guard_regulated_ratio` (`32` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopGrpoGuardResult {
+    pub raw_mean: f64,
+    pub raw_std: f64,
+    pub normalization_scale: f64,
+    pub clip_fraction: f64,
+}
+
+/// C99 POD configuration for `synop_reinflow_step_loss` (`56` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopReinFlowConfig {
+    pub clip_low: f64,
+    pub clip_high: f64,
+    pub entropy_coef: f64,
+    pub kl_beta: f64,
+    pub min_log_sigma: f64,
+    pub max_log_sigma: f64,
+    pub kl_kind: u32,
+    pub use_dr_grpo: u8,
+    pub _pad0: [u8; 3],
+}
+
+/// C99 POD output summary of `synop_reinflow_step_loss` (`64` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopReinFlowResult {
+    pub total_log_prob: f64,
+    pub importance_ratio: f64,
+    pub policy_loss: f64,
+    pub entropy: f64,
+    pub kl_loss: f64,
+    pub approx_kl: f64,
+    pub total_loss: f64,
+    pub clipped: u8,
+    pub _pad0: [u8; 7],
+}
+
+/// C99 POD configuration for `synop_fql_step` (`40` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopFqlConfig {
+    pub gamma: f64,
+    pub alpha_distill: f64,
+    pub bc_weight: f64,
+    pub critic_weight: f64,
+    pub actor_weight: f64,
+}
+
+/// C99 POD output summary of `synop_fql_step` (`64` bytes, `align(8)`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SynopFqlResult {
+    pub bc_loss: f64,
+    pub td_target: f64,
+    pub td_error: f64,
+    pub critic_loss: f64,
+    pub distill_mse: f64,
+    pub actor_loss: f64,
+    pub total_loss: f64,
+    pub d_q_pred: f64,
+}
+
 const _: () = {
     assert!(core::mem::size_of::<SynopRlPolicyLossSummary>() == 48);
     assert!(core::mem::size_of::<SynopRlPreferenceLossSummary>() == 40);
@@ -509,6 +613,30 @@ const _: () = {
     assert!(core::mem::size_of::<SynopDepthDistillationResult>() == 56);
     assert!(core::mem::align_of::<SynopDepthDistillationResult>() == 8);
     assert!(!core::mem::needs_drop::<SynopDepthDistillationResult>());
+    assert!(core::mem::size_of::<SynopMeanFlowResult>() == 64);
+    assert!(core::mem::align_of::<SynopMeanFlowResult>() == 8);
+    assert!(!core::mem::needs_drop::<SynopMeanFlowResult>());
+    assert!(core::mem::size_of::<SynopShortcutScfmResult>() == 48);
+    assert!(core::mem::align_of::<SynopShortcutScfmResult>() == 8);
+    assert!(!core::mem::needs_drop::<SynopShortcutScfmResult>());
+    assert!(core::mem::size_of::<SynopGrpoGuardConfig>() == 40);
+    assert!(core::mem::align_of::<SynopGrpoGuardConfig>() == 8);
+    assert!(!core::mem::needs_drop::<SynopGrpoGuardConfig>());
+    assert!(core::mem::size_of::<SynopGrpoGuardResult>() == 32);
+    assert!(core::mem::align_of::<SynopGrpoGuardResult>() == 8);
+    assert!(!core::mem::needs_drop::<SynopGrpoGuardResult>());
+    assert!(core::mem::size_of::<SynopReinFlowConfig>() == 56);
+    assert!(core::mem::align_of::<SynopReinFlowConfig>() == 8);
+    assert!(!core::mem::needs_drop::<SynopReinFlowConfig>());
+    assert!(core::mem::size_of::<SynopReinFlowResult>() == 64);
+    assert!(core::mem::align_of::<SynopReinFlowResult>() == 8);
+    assert!(!core::mem::needs_drop::<SynopReinFlowResult>());
+    assert!(core::mem::size_of::<SynopFqlConfig>() == 40);
+    assert!(core::mem::align_of::<SynopFqlConfig>() == 8);
+    assert!(!core::mem::needs_drop::<SynopFqlConfig>());
+    assert!(core::mem::size_of::<SynopFqlResult>() == 64);
+    assert!(core::mem::align_of::<SynopFqlResult>() == 8);
+    assert!(!core::mem::needs_drop::<SynopFqlResult>());
 };
 
 pub(super) fn policy_to_summary(out: &PolicyLossOutput) -> SynopRlPolicyLossSummary {

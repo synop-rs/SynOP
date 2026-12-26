@@ -4,7 +4,9 @@ import {
   type CalibratedLossResult,
   type DiffusionDpoResult,
   type DpoLossResult,
+  type FqlStepResult,
   type GaeResult,
+  type GrpoGuardRatioResult,
   type GrpoLossResult,
   type MaskedPolicyLossResult,
   type NativePrioritizedReplayBufferHandle,
@@ -13,6 +15,7 @@ import {
   type PolicyStepLossResult,
   type PpoClipLossResult,
   type PreferenceMarginResult,
+  type ReinFlowStepResult,
   type ReplayBatchObj,
   type SacAlphaResult,
   type ScalarGradResult,
@@ -20,18 +23,63 @@ import {
 
 export type ProperScoringRuleName = "log" | "brier" | "spherical" | "hybrid";
 
+export interface GrpoGuardOptions {
+  targetStd?: number;
+  varianceEps?: number;
+  epsLow?: number;
+  epsHigh?: number;
+  centerLogRatios?: boolean;
+  alwaysNormalize?: boolean;
+}
+
+export interface ReinFlowOptions {
+  refLogProb?: number | null;
+  clipLow?: number;
+  clipHigh?: number;
+  entropyCoef?: number;
+  klBeta?: number;
+  klKind?: "k1" | "k2" | "k3";
+  minLogSigma?: number;
+  maxLogSigma?: number;
+}
+
+export interface FqlStepInput {
+  vPred: readonly number[];
+  a0Noise: readonly number[];
+  a1Data: readonly number[];
+  qPred: number;
+  reward: number;
+  done: boolean;
+  nextTargetQ: number;
+  a1Step: readonly number[];
+  aFlowSg: readonly number[];
+  q1Step: number;
+  dQDa: readonly number[];
+}
+
+export interface FqlOptions {
+  gamma?: number;
+  alphaDistill?: number;
+  bcWeight?: number;
+  criticWeight?: number;
+  actorWeight?: number;
+}
+
 export type {
   AlignmentSpanInput,
   CalibratedLossResult,
   DiffusionDpoResult,
   DpoLossResult,
+  FqlStepResult,
   GaeResult,
+  GrpoGuardRatioResult,
   GrpoLossResult,
   MaskedPolicyLossResult,
   OpdDivergenceResult,
   PolicyStepLossResult,
   PpoClipLossResult,
   PreferenceMarginResult,
+  ReinFlowStepResult,
   ReplayBatchObj,
   SacAlphaResult,
   ScalarGradResult,
@@ -39,10 +87,16 @@ export type {
 export {
   depthLadderSchedule,
   depthDistillationStep,
+  meanFlowStep,
+  shortcutScfmStep,
   type DepthDistillationModeName,
   type DepthDistillationDivergenceName,
   type DepthDistillationOptions,
   type DepthDistillationStepResult,
+  type MeanFlowOptions,
+  type MeanFlowStepResult,
+  type ShortcutScfmOptions,
+  type ShortcutScfmStepResult,
 } from "./framework.js";
 
 type F32Input = Float32Array | readonly number[];
@@ -623,6 +677,80 @@ export function gspoLossMasked(
     opts?.refLogp ? toF32(opts.refLogp) : null,
     opts?.klCoef ?? null,
     opts?.klKind ?? null,
+  );
+}
+
+// ============================================================================
+// Multimodal & Physical AI RL: GRPO-Guard, -WER, ReinFlow, Flow Q-Learning
+// ============================================================================
+
+export function grpoGuardRegulatedRatio(
+  groupLogRatios: readonly number[],
+  opts?: GrpoGuardOptions,
+): GrpoGuardRatioResult {
+  return native.rlGrpoGuardRegulatedRatio(
+    [...groupLogRatios],
+    opts?.targetStd ?? null,
+    opts?.varianceEps ?? null,
+    opts?.epsLow ?? null,
+    opts?.epsHigh ?? null,
+    opts?.centerLogRatios ?? null,
+    opts?.alwaysNormalize ?? null,
+  );
+}
+
+export function negativeWerReward(
+  referenceWords: readonly string[],
+  hypothesisWords: readonly string[],
+): number {
+  return native.rlNegativeWerReward([...referenceWords], [...hypothesisWords]);
+}
+
+export function reinflowStepLoss(
+  mu: readonly (readonly number[])[],
+  logSigma: readonly (readonly number[])[],
+  nextActions: readonly (readonly number[])[],
+  oldLogProb: number,
+  advantage: number,
+  opts?: ReinFlowOptions,
+): ReinFlowStepResult {
+  return native.rlReinflowStepLoss(
+    mu.map((row) => [...row]),
+    logSigma.map((row) => [...row]),
+    nextActions.map((row) => [...row]),
+    oldLogProb,
+    advantage,
+    opts?.refLogProb ?? null,
+    opts?.clipLow ?? null,
+    opts?.clipHigh ?? null,
+    opts?.entropyCoef ?? null,
+    opts?.klBeta ?? null,
+    opts?.klKind ?? null,
+    opts?.minLogSigma ?? null,
+    opts?.maxLogSigma ?? null,
+  );
+}
+
+export function fqlStep(input: FqlStepInput, opts?: FqlOptions): FqlStepResult {
+  return native.rlFqlStep(
+    {
+      vPred: [...input.vPred],
+      a0Noise: [...input.a0Noise],
+      a1Data: [...input.a1Data],
+      qPred: input.qPred,
+      reward: input.reward,
+      done: input.done,
+      nextTargetQ: input.nextTargetQ,
+      a1Step: [...input.a1Step],
+      aFlowSg: [...input.aFlowSg],
+      q1Step: input.q1Step,
+      dQDa: [...input.dQDa],
+    },
+    opts?.gamma ?? null,
+    opts?.alphaDistill ?? null,
+    opts?.bcWeight ?? null,
+    opts?.criticWeight ?? null,
+    opts?.actorWeight ?? null,
   );
 }
 

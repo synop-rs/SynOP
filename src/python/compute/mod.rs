@@ -13,6 +13,7 @@ mod backward_optim;
 mod core_ops;
 mod granular_ops;
 mod losses_rng;
+mod multimodal_frontier;
 mod quant_fused;
 mod special_math;
 mod tensor_spectral;
@@ -519,6 +520,13 @@ pub fn register_compute_module(py: Python<'_>, parent: &Bound<'_, PyModule>) -> 
     m.add_function(wrap_pyfunction!(turboquant_hybrid::py_gated_deltaproduct_recurrence, &m)?)?;
     m.add_function(wrap_pyfunction!(turboquant_hybrid::py_adaln_rmsnorm, &m)?)?;
     m.add_function(wrap_pyfunction!(turboquant_hybrid::py_adaptive_delta_state_update, &m)?)?;
+    m.add_function(wrap_pyfunction!(multimodal_frontier::py_radial_spatiotemporal_attn, &m)?)?;
+    m.add_function(wrap_pyfunction!(multimodal_frontier::py_svg2_semantic_block_sparse_attn, &m)?)?;
+    m.add_function(wrap_pyfunction!(multimodal_frontier::py_sage_smooth_quant_attn, &m)?)?;
+    m.add_function(wrap_pyfunction!(multimodal_frontier::py_tdt_transducer_forward_loss, &m)?)?;
+    m.add_function(wrap_pyfunction!(multimodal_frontier::py_tdt_greedy_decode, &m)?)?;
+    m.add_function(wrap_pyfunction!(multimodal_frontier::py_fast_dct_action_encode, &m)?)?;
+    m.add_function(wrap_pyfunction!(multimodal_frontier::py_fast_dct_action_decode, &m)?)?;
     parent.add_submodule(&m)?;
     Ok(())
 }

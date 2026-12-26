@@ -65,7 +65,7 @@
     {
       "slug": "05-universal-rl-and-post-training",
       "title": "05. RL universel et post-entraînement",
-      "desc": "20 entraîneurs RL/distillation actifs par callbacks pour LLM, Diffusion, Vidéo, Audio-LM et Contrôle"
+      "desc": "31 entraîneurs RL et post-entraînement actifs (15 RL, 11 Distill, 4 Alignement, 1 SFT) pour LLM, Diffusion, Vidéo, ASR et IA physique"
     },
     {
       "slug": "06-deep-diagnostics-suite",

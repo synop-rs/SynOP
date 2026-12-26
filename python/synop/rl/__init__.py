@@ -174,6 +174,113 @@ def gspo_loss_masked(
     )
 
 
+def grpo_guard_regulated_ratio(
+    group_log_ratios: Sequence[float],
+    *,
+    target_std: float = 0.2,
+    variance_eps: float = 1e-8,
+    eps_low: float = 0.2,
+    eps_high: float = 0.28,
+    center_log_ratios: bool = False,
+    always_normalize: bool = False,
+) -> dict[str, Any]:
+    """GRPO-Guard per-timestep cross-group log-ratio variance normalization and regulated asymmetric clipping."""
+    return _rl.grpo_guard_regulated_ratio(
+        [float(v) for v in group_log_ratios],
+        target_std=float(target_std),
+        variance_eps=float(variance_eps),
+        eps_low=float(eps_low),
+        eps_high=float(eps_high),
+        center_log_ratios=bool(center_log_ratios),
+        always_normalize=bool(always_normalize),
+    )
+
+
+def negative_wer_reward(
+    reference_words: str | Sequence[str],
+    hypothesis_words: str | Sequence[str],
+) -> float:
+    """Exact Levenshtein word edit distance reward `-WER` in `(-inf, 0.0]`."""
+    ref_list = reference_words.split() if isinstance(reference_words, str) else [str(w) for w in reference_words]
+    hyp_list = hypothesis_words.split() if isinstance(hypothesis_words, str) else [str(w) for w in hypothesis_words]
+    return float(_rl.negative_wer_reward(ref_list, hyp_list))
+
+
+def reinflow_step_loss(
+    mu: Sequence[Sequence[float]],
+    log_sigma: Sequence[Sequence[float]],
+    next_actions: Sequence[Sequence[float]],
+    old_log_prob: float,
+    advantage: float,
+    *,
+    ref_log_prob: float | None = None,
+    clip_low: float = 0.2,
+    clip_high: float = 0.2,
+    entropy_coef: float = 0.01,
+    kl_beta: float = 0.02,
+    kl_kind: str = "k3",
+    min_log_sigma: float = -10.0,
+    max_log_sigma: float = 2.0,
+) -> dict[str, Any]:
+    """Evaluates ReinFlow Gaussian SDE trajectory surrogate loss and analytical `(d_mu, d_log_sigma)` gradients."""
+    ref_lp = None if ref_log_prob is None else float(ref_log_prob)
+    return _rl.reinflow_step_loss(
+        [[float(v) for v in row] for row in mu],
+        [[float(v) for v in row] for row in log_sigma],
+        [[float(v) for v in row] for row in next_actions],
+        float(old_log_prob),
+        float(advantage),
+        ref_log_prob=ref_lp,
+        clip_low=float(clip_low),
+        clip_high=float(clip_high),
+        entropy_coef=float(entropy_coef),
+        kl_beta=float(kl_beta),
+        kl_kind=kl_kind,
+        min_log_sigma=float(min_log_sigma),
+        max_log_sigma=float(max_log_sigma),
+    )
+
+
+def fql_step(
+    v_pred: Sequence[float],
+    a0_noise: Sequence[float],
+    a1_data: Sequence[float],
+    q_pred: float,
+    reward: float,
+    done: bool,
+    next_target_q: float,
+    a_1step: Sequence[float],
+    a_flow_sg: Sequence[float],
+    q_1step: float,
+    d_q_da: Sequence[float],
+    *,
+    gamma: float = 0.99,
+    alpha_distill: float = 10.0,
+    bc_weight: float = 1.0,
+    critic_weight: float = 1.0,
+    actor_weight: float = 1.0,
+) -> dict[str, Any]:
+    """Evaluates one 3-term Flow Q-Learning (FQL) step (Flow BC + TD Critic + 1-Step Distilled Actor)."""
+    return _rl.fql_step(
+        [float(v) for v in v_pred],
+        [float(v) for v in a0_noise],
+        [float(v) for v in a1_data],
+        float(q_pred),
+        float(reward),
+        bool(done),
+        float(next_target_q),
+        [float(v) for v in a_1step],
+        [float(v) for v in a_flow_sg],
+        float(q_1step),
+        [float(v) for v in d_q_da],
+        gamma=float(gamma),
+        alpha_distill=float(alpha_distill),
+        bc_weight=float(bc_weight),
+        critic_weight=float(critic_weight),
+        actor_weight=float(actor_weight),
+    )
+
+
 @runtime_checkable
 class RewardFn(Protocol):
     """Open Python SPI for external reward models, verifiers, ASR/UTMOS, or HTTP/gRPC judges."""
@@ -474,6 +581,10 @@ __all__ = [
     "ppo_clip_loss_masked",
     "cispo_loss_masked",
     "gspo_loss_masked",
+    "grpo_guard_regulated_ratio",
+    "negative_wer_reward",
+    "reinflow_step_loss",
+    "fql_step",
     "PolicyBackend",
     "RewardFn",
     "RolloutBackend",

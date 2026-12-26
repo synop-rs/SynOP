@@ -3,6 +3,7 @@ package rs.synop.rl;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import rs.synop.nativeabi.NativeCore;
 import rs.synop.nativeabi.NativeRl;
@@ -19,18 +20,31 @@ import rs.synop.rl.RlStructs.DepthDistillationOutput;
 import rs.synop.rl.RlStructs.DepthDistillationResult;
 import rs.synop.rl.RlStructs.DiffusionDpoResult;
 import rs.synop.rl.RlStructs.DiffusionDpoSummary;
+import rs.synop.rl.RlStructs.FqlConfig;
+import rs.synop.rl.RlStructs.FqlResult;
+import rs.synop.rl.RlStructs.FqlStepOutput;
 import rs.synop.rl.RlStructs.GaeResult;
+import rs.synop.rl.RlStructs.GrpoGuardConfig;
+import rs.synop.rl.RlStructs.GrpoGuardOutput;
+import rs.synop.rl.RlStructs.GrpoGuardResult;
 import rs.synop.rl.RlStructs.LossAndGrads;
 import rs.synop.rl.RlStructs.LossAndTdErrors;
+import rs.synop.rl.RlStructs.MeanFlowResult;
+import rs.synop.rl.RlStructs.MeanFlowStepOutput;
 import rs.synop.rl.RlStructs.OpdLossResult;
 import rs.synop.rl.RlStructs.OpdLossSummary;
 import rs.synop.rl.RlStructs.PolicyLossResult;
 import rs.synop.rl.RlStructs.PolicyLossSummary;
 import rs.synop.rl.RlStructs.PreferenceLossResult;
 import rs.synop.rl.RlStructs.PreferenceLossSummary;
+import rs.synop.rl.RlStructs.ReinFlowConfig;
+import rs.synop.rl.RlStructs.ReinFlowResult;
+import rs.synop.rl.RlStructs.ReinFlowStepOutput;
 import rs.synop.rl.RlStructs.RlCatalog;
 import rs.synop.rl.RlStructs.RolloutPrompt;
 import rs.synop.rl.RlStructs.SacAlphaSummary;
+import rs.synop.rl.RlStructs.ShortcutScfmResult;
+import rs.synop.rl.RlStructs.ShortcutScfmStepOutput;
 import rs.synop.safety.SynopResult;
 import rs.synop.safety.SynopStatus;
 
@@ -1301,6 +1315,375 @@ public final class Rl {
                             : new double[0]));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
+    // 13. Multimodal & Physical AI Distillation / RL Primitives
+    //     (MeanFlow, Shortcut/SCFM, GRPO-Guard, Negative-WER, ReinFlow, FQL)
+    // =========================================================================
+
+    public static SynopResult<MeanFlowStepOutput> meanFlowStep(
+            double[] uPred,
+            double[] vT,
+            double[] jvpDuDt,
+            double r,
+            double t,
+            double adaptiveP,
+            double adaptiveC,
+            Double jvpClipNorm,
+            boolean computeVectors) {
+        if (uPred != null && vT != null && jvpDuDt != null
+                && (vT.length != uPred.length || jvpDuDt.length != uPred.length)) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "meanFlowStep requires uPred, vT, and jvpDuDt to have equal length");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long dim = uPred == null ? 0L : uPred.length;
+            MemorySegment uSeg = allocDoubles(arena, uPred);
+            MemorySegment vSeg = allocDoubles(arena, vT);
+            MemorySegment jvpSeg = allocDoubles(arena, jvpDuDt);
+            MemorySegment outTarget = (computeVectors && dim > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, dim)
+                    : MemorySegment.NULL;
+            MemorySegment outGrad = (computeVectors && dim > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, dim)
+                    : MemorySegment.NULL;
+            MemorySegment outRes = arena.allocate(NativeRl.MEAN_FLOW_RESULT_LAYOUT);
+            int status = (int) NativeRl.SYNOP_MEAN_FLOW_STEP.invokeExact(
+                    uSeg,
+                    vSeg,
+                    jvpSeg,
+                    dim,
+                    r,
+                    t,
+                    adaptiveP,
+                    adaptiveC,
+                    (byte) (jvpClipNorm != null ? 1 : 0),
+                    jvpClipNorm != null ? jvpClipNorm.doubleValue() : 0.0,
+                    outTarget,
+                    outGrad,
+                    outRes);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new MeanFlowStepOutput(
+                    MeanFlowResult.fromNative(outRes),
+                    (computeVectors && dim > 0L) ? outTarget.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    (computeVectors && dim > 0L) ? outGrad.toArray(ValueLayout.JAVA_DOUBLE) : new double[0]));
+        } catch (Throwable ex) {
+            throw NativeCore.wrapThrowable(ex);
+        }
+    }
+
+    public static SynopResult<ShortcutScfmStepOutput> shortcutScfmStep(
+            double[] s2d,
+            double[] s1,
+            double[] s2,
+            double t,
+            double stepSizeD,
+            double[] fmSBase,
+            double[] fmVTrue,
+            double[] cumulativeTarget,
+            double scWeight,
+            double fmWeight,
+            double cumulativeWeight,
+            boolean computeVectors) {
+        if (s2d != null) {
+            int dim = s2d.length;
+            if ((s1 != null && s1.length != dim) || (s2 != null && s2.length != dim)) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG,
+                        "shortcutScfmStep requires s2d, s1, and s2 to have equal length");
+            }
+            if (fmSBase != null && fmSBase.length != dim) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG, "fmSBase length must match s2d length");
+            }
+            if (fmVTrue != null && fmVTrue.length != dim) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG, "fmVTrue length must match s2d length");
+            }
+            if (cumulativeTarget != null && cumulativeTarget.length != dim) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG,
+                        "cumulativeTarget length must match s2d length");
+            }
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long dim = s2d == null ? 0L : s2d.length;
+            MemorySegment s2dSeg = allocDoubles(arena, s2d);
+            MemorySegment s1Seg = allocDoubles(arena, s1);
+            MemorySegment s2Seg = allocDoubles(arena, s2);
+            MemorySegment fmBaseSeg = allocDoubles(arena, fmSBase);
+            MemorySegment fmVSeg = allocDoubles(arena, fmVTrue);
+            MemorySegment cumSeg = allocDoubles(arena, cumulativeTarget);
+            MemorySegment outTarget = (computeVectors && dim > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, dim)
+                    : MemorySegment.NULL;
+            MemorySegment outDS2d = (computeVectors && dim > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, dim)
+                    : MemorySegment.NULL;
+            MemorySegment outDSBase = (computeVectors && dim > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, dim)
+                    : MemorySegment.NULL;
+            MemorySegment outRes = arena.allocate(NativeRl.SHORTCUT_SCFM_RESULT_LAYOUT);
+            int status = (int) NativeRl.SYNOP_SHORTCUT_SCFM_STEP.invokeExact(
+                    s2dSeg,
+                    s1Seg,
+                    s2Seg,
+                    dim,
+                    t,
+                    stepSizeD,
+                    fmBaseSeg,
+                    fmVSeg,
+                    cumSeg,
+                    scWeight,
+                    fmWeight,
+                    cumulativeWeight,
+                    outTarget,
+                    outDS2d,
+                    outDSBase,
+                    outRes);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new ShortcutScfmStepOutput(
+                    ShortcutScfmResult.fromNative(outRes),
+                    (computeVectors && dim > 0L) ? outTarget.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    (computeVectors && dim > 0L) ? outDS2d.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    (computeVectors && dim > 0L) ? outDSBase.toArray(ValueLayout.JAVA_DOUBLE) : new double[0]));
+        } catch (Throwable ex) {
+            throw NativeCore.wrapThrowable(ex);
+        }
+    }
+
+    public static SynopResult<GrpoGuardOutput> grpoGuardRegulatedRatio(
+            double[] groupLogRatios,
+            GrpoGuardConfig config,
+            boolean computeVectors) {
+        try (Arena arena = Arena.ofConfined()) {
+            long n = groupLogRatios == null ? 0L : groupLogRatios.length;
+            MemorySegment inSeg = allocDoubles(arena, groupLogRatios);
+            MemorySegment cfgSeg = config == null ? MemorySegment.NULL : config.toNative(arena);
+            MemorySegment outNorm = (computeVectors && n > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, n)
+                    : MemorySegment.NULL;
+            MemorySegment outUnclip = (computeVectors && n > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, n)
+                    : MemorySegment.NULL;
+            MemorySegment outReg = (computeVectors && n > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, n)
+                    : MemorySegment.NULL;
+            MemorySegment outRes = arena.allocate(NativeRl.GRPO_GUARD_RESULT_LAYOUT);
+            int status = (int) NativeRl.SYNOP_GRPO_GUARD_REGULATED_RATIO.invokeExact(
+                    inSeg, n, cfgSeg, outNorm, outUnclip, outReg, outRes);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new GrpoGuardOutput(
+                    GrpoGuardResult.fromNative(outRes),
+                    (computeVectors && n > 0L) ? outNorm.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    (computeVectors && n > 0L) ? outUnclip.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    (computeVectors && n > 0L) ? outReg.toArray(ValueLayout.JAVA_DOUBLE) : new double[0]));
+        } catch (Throwable ex) {
+            throw NativeCore.wrapThrowable(ex);
+        }
+    }
+
+    public static SynopResult<Double> negativeWerReward(
+            List<String> referenceWords,
+            List<String> hypothesisWords) {
+        if (referenceWords == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "referenceWords is null");
+        }
+        if (hypothesisWords == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "hypothesisWords is null");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long refCount = referenceWords.size();
+            long hypCount = hypothesisWords.size();
+            MemorySegment refPtrs = allocCStringArray(arena, referenceWords);
+            MemorySegment hypPtrs = allocCStringArray(arena, hypothesisWords);
+            MemorySegment outReward = arena.allocate(ValueLayout.JAVA_DOUBLE);
+            int status = (int) NativeRl.SYNOP_NEGATIVE_WER_REWARD.invokeExact(
+                    refPtrs, refCount, hypPtrs, hypCount, outReward);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outReward.get(ValueLayout.JAVA_DOUBLE, 0L));
+        } catch (Throwable ex) {
+            throw NativeCore.wrapThrowable(ex);
+        }
+    }
+
+    private static MemorySegment allocCStringArray(Arena arena, List<String> words) {
+        int n = words.size();
+        if (n == 0) {
+            return MemorySegment.NULL;
+        }
+        MemorySegment arr = arena.allocate(ValueLayout.ADDRESS, n);
+        for (int i = 0; i < n; i++) {
+            String w = words.get(i);
+            arr.setAtIndex(
+                    ValueLayout.ADDRESS,
+                    i,
+                    w == null ? MemorySegment.NULL : arena.allocateFrom(w, StandardCharsets.UTF_8));
+        }
+        return arr;
+    }
+
+    public static SynopResult<ReinFlowStepOutput> reinFlowStepLoss(
+            double[] muFlat,
+            double[] logSigmaFlat,
+            double[] nextActionsFlat,
+            long numSteps,
+            long actionDim,
+            double oldLogProb,
+            double advantage,
+            Double refLogProb,
+            ReinFlowConfig config,
+            boolean computeGradients) {
+        if (numSteps <= 0L || actionDim <= 0L) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "reinFlowStepLoss requires numSteps > 0 and actionDim > 0");
+        }
+        long total;
+        try {
+            total = Math.multiplyExact(numSteps, actionDim);
+        } catch (ArithmeticException e) {
+            return SynopResult.err(SynopStatus.ERR_INVALID_ARG, "numSteps * actionDim overflow");
+        }
+        if (total > Integer.MAX_VALUE) {
+            return SynopResult.err(SynopStatus.ERR_INVALID_ARG, "numSteps * actionDim exceeds int range");
+        }
+        if (muFlat != null && muFlat.length != (int) total) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG, "muFlat length must equal numSteps * actionDim");
+        }
+        if (logSigmaFlat != null && logSigmaFlat.length != (int) total) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "logSigmaFlat length must equal numSteps * actionDim");
+        }
+        if (nextActionsFlat != null && nextActionsFlat.length != (int) total) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "nextActionsFlat length must equal numSteps * actionDim");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment muSeg = allocDoubles(arena, muFlat);
+            MemorySegment lsSeg = allocDoubles(arena, logSigmaFlat);
+            MemorySegment actSeg = allocDoubles(arena, nextActionsFlat);
+            MemorySegment cfgSeg = config == null ? MemorySegment.NULL : config.toNative(arena);
+            MemorySegment outStepLps = computeGradients
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, numSteps)
+                    : MemorySegment.NULL;
+            MemorySegment outDMu = computeGradients
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, total)
+                    : MemorySegment.NULL;
+            MemorySegment outDLs = computeGradients
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, total)
+                    : MemorySegment.NULL;
+            MemorySegment outRes = arena.allocate(NativeRl.REINFLOW_RESULT_LAYOUT);
+            int status = (int) NativeRl.SYNOP_REINFLOW_STEP_LOSS.invokeExact(
+                    muSeg,
+                    lsSeg,
+                    actSeg,
+                    numSteps,
+                    actionDim,
+                    oldLogProb,
+                    advantage,
+                    (byte) (refLogProb != null ? 1 : 0),
+                    refLogProb != null ? refLogProb.doubleValue() : 0.0,
+                    cfgSeg,
+                    outStepLps,
+                    outDMu,
+                    outDLs,
+                    outRes);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new ReinFlowStepOutput(
+                    ReinFlowResult.fromNative(outRes),
+                    computeGradients ? outStepLps.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    computeGradients ? outDMu.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    computeGradients ? outDLs.toArray(ValueLayout.JAVA_DOUBLE) : new double[0]));
+        } catch (Throwable ex) {
+            throw NativeCore.wrapThrowable(ex);
+        }
+    }
+
+    public static SynopResult<FqlStepOutput> fqlStep(
+            double[] vPred,
+            double[] a0Noise,
+            double[] a1Data,
+            double[] a1Step,
+            double[] aFlowSg,
+            double[] dQDa,
+            double qPred,
+            double reward,
+            boolean done,
+            double nextTargetQ,
+            double q1Step,
+            FqlConfig config,
+            boolean computeGradients) {
+        if (vPred != null) {
+            int dim = vPred.length;
+            if ((a0Noise != null && a0Noise.length != dim)
+                    || (a1Data != null && a1Data.length != dim)
+                    || (a1Step != null && a1Step.length != dim)
+                    || (aFlowSg != null && aFlowSg.length != dim)
+                    || (dQDa != null && dQDa.length != dim)) {
+                return SynopResult.err(
+                        SynopStatus.ERR_INVALID_ARG,
+                        "fqlStep requires all 6 action vectors to have equal length");
+            }
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            long dim = vPred == null ? 0L : vPred.length;
+            MemorySegment vpSeg = allocDoubles(arena, vPred);
+            MemorySegment a0Seg = allocDoubles(arena, a0Noise);
+            MemorySegment a1Seg = allocDoubles(arena, a1Data);
+            MemorySegment a1sSeg = allocDoubles(arena, a1Step);
+            MemorySegment afSeg = allocDoubles(arena, aFlowSg);
+            MemorySegment dqSeg = allocDoubles(arena, dQDa);
+            MemorySegment cfgSeg = config == null ? MemorySegment.NULL : config.toNative(arena);
+            MemorySegment outDVp = (computeGradients && dim > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, dim)
+                    : MemorySegment.NULL;
+            MemorySegment outDA1s = (computeGradients && dim > 0L)
+                    ? arena.allocate(ValueLayout.JAVA_DOUBLE, dim)
+                    : MemorySegment.NULL;
+            MemorySegment outRes = arena.allocate(NativeRl.FQL_RESULT_LAYOUT);
+            int status = (int) NativeRl.SYNOP_FQL_STEP.invokeExact(
+                    vpSeg,
+                    a0Seg,
+                    a1Seg,
+                    a1sSeg,
+                    afSeg,
+                    dqSeg,
+                    dim,
+                    qPred,
+                    reward,
+                    (byte) (done ? 1 : 0),
+                    nextTargetQ,
+                    q1Step,
+                    cfgSeg,
+                    outDVp,
+                    outDA1s,
+                    outRes);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new FqlStepOutput(
+                    FqlResult.fromNative(outRes),
+                    (computeGradients && dim > 0L) ? outDVp.toArray(ValueLayout.JAVA_DOUBLE) : new double[0],
+                    (computeGradients && dim > 0L) ? outDA1s.toArray(ValueLayout.JAVA_DOUBLE) : new double[0]));
+        } catch (Throwable ex) {
+            throw NativeCore.wrapThrowable(ex);
         }
     }
 

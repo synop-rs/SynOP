@@ -676,6 +676,55 @@ namespace SynOP.Compute
         }
     }
 
+    public readonly struct SparseAttnOutput : IDisposable
+    {
+        public readonly Tensor Output;
+        public readonly float Density;
+
+        public SparseAttnOutput(Tensor output, float density)
+        {
+            Output = output;
+            Density = density;
+        }
+
+        public void Dispose()
+        {
+            Output?.Dispose();
+        }
+    }
+
+    public readonly struct TdtDecodeOutput
+    {
+        public readonly uint[] Tokens;
+        public readonly nuint[] Timestamps;
+        public readonly nuint FramesSkipped;
+
+        public TdtDecodeOutput(uint[] tokens, nuint[] timestamps, nuint framesSkipped)
+        {
+            Tokens = tokens;
+            Timestamps = timestamps;
+            FramesSkipped = framesSkipped;
+        }
+    }
+
+    public readonly struct FastDctEncodeOutput : IDisposable
+    {
+        public readonly Tensor TokensI32;
+        public readonly Tensor? CoeffsF32;
+
+        public FastDctEncodeOutput(Tensor tokensI32, Tensor? coeffsF32)
+        {
+            TokensI32 = tokensI32;
+            CoeffsF32 = coeffsF32;
+        }
+
+        public void Dispose()
+        {
+            TokensI32?.Dispose();
+            CoeffsF32?.Dispose();
+        }
+    }
+
     public readonly struct GumbelSampleOutput
     {
         public readonly uint Token;
@@ -3694,6 +3743,268 @@ namespace SynOP.Compute
                 &raw
             );
             return st == 0u ? SynopResult<Tensor>.Ok(new Tensor(raw)) : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        // ========================================================================
+        // 10h. Multimodal Frontier Ops: Radial Attention, SVG2, SageAttention,
+        //      TDT Transducer Loss/Decode & FAST DCT Action Codec
+        // ========================================================================
+
+        public static unsafe SynopResult<SparseAttnOutput> RadialSpatiotemporalAttn(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            nuint frames,
+            nuint spatialTokens,
+            nuint baseBandWidth,
+            bool causalTemporal = false)
+        {
+            if (q == null) return SynopResult<SparseAttnOutput>.Err(SynopStatus.ErrNullPointer, "q is null");
+            if (k == null) return SynopResult<SparseAttnOutput>.Err(SynopStatus.ErrNullPointer, "k is null");
+            if (v == null) return SynopResult<SparseAttnOutput>.Err(SynopStatus.ErrNullPointer, "v is null");
+
+            IntPtr raw = IntPtr.Zero;
+            float density = 0.0f;
+            uint st = NativeMethodsCompute.synop_radial_spatiotemporal_attn(
+                q.RawHandle,
+                k.RawHandle,
+                v.RawHandle,
+                frames,
+                spatialTokens,
+                baseBandWidth,
+                causalTemporal ? (byte)1 : (byte)0,
+                &raw,
+                &density
+            );
+            return st == 0u
+                ? SynopResult<SparseAttnOutput>.Ok(new SparseAttnOutput(new Tensor(raw), density))
+                : SynopResult<SparseAttnOutput>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<SparseAttnOutput> Svg2SemanticBlockSparseAttn(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            nuint numClusters,
+            nuint topKClusters,
+            nuint kmeansIters = 4,
+            bool causal = false)
+        {
+            if (q == null) return SynopResult<SparseAttnOutput>.Err(SynopStatus.ErrNullPointer, "q is null");
+            if (k == null) return SynopResult<SparseAttnOutput>.Err(SynopStatus.ErrNullPointer, "k is null");
+            if (v == null) return SynopResult<SparseAttnOutput>.Err(SynopStatus.ErrNullPointer, "v is null");
+
+            IntPtr raw = IntPtr.Zero;
+            float density = 0.0f;
+            uint st = NativeMethodsCompute.synop_svg2_semantic_block_sparse_attn(
+                q.RawHandle,
+                k.RawHandle,
+                v.RawHandle,
+                numClusters,
+                topKClusters,
+                kmeansIters,
+                causal ? (byte)1 : (byte)0,
+                &raw,
+                &density
+            );
+            return st == 0u
+                ? SynopResult<SparseAttnOutput>.Ok(new SparseAttnOutput(new Tensor(raw), density))
+                : SynopResult<SparseAttnOutput>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> SageSmoothQuantAttn(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            nuint blockSize = 64,
+            bool causal = false)
+        {
+            if (q == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "q is null");
+            if (k == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "k is null");
+            if (v == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "v is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_sage_smooth_quant_attn(
+                q.RawHandle,
+                k.RawHandle,
+                v.RawHandle,
+                blockSize,
+                causal ? (byte)1 : (byte)0,
+                &raw
+            );
+            return st == 0u
+                ? SynopResult<Tensor>.Ok(new Tensor(raw))
+                : SynopResult<Tensor>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<float> TdtTransducerForwardLoss(
+            Tensor tokenLogits,
+            Tensor durationLogits,
+            ReadOnlySpan<uint> targetsFlat,
+            ReadOnlySpan<nuint> targetLengths,
+            ReadOnlySpan<nuint> inputLengths,
+            ReadOnlySpan<nuint> durations,
+            uint blankId = 0u)
+        {
+            if (tokenLogits == null) return SynopResult<float>.Err(SynopStatus.ErrNullPointer, "tokenLogits is null");
+            if (durationLogits == null) return SynopResult<float>.Err(SynopStatus.ErrNullPointer, "durationLogits is null");
+            if (targetLengths.Length != inputLengths.Length)
+            {
+                return SynopResult<float>.Err(
+                    SynopStatus.ErrInvalidArg,
+                    "targetLengths and inputLengths must have equal batch_size length");
+            }
+
+            float loss = 0.0f;
+            fixed (uint* pTargets = targetsFlat)
+            fixed (nuint* pTargetLens = targetLengths)
+            fixed (nuint* pInputLens = inputLengths)
+            fixed (nuint* pDurations = durations)
+            {
+                uint st = NativeMethodsCompute.synop_tdt_transducer_forward_loss(
+                    tokenLogits.RawHandle,
+                    durationLogits.RawHandle,
+                    targetsFlat.IsEmpty ? null : pTargets,
+                    (nuint)targetsFlat.Length,
+                    targetLengths.IsEmpty ? null : pTargetLens,
+                    inputLengths.IsEmpty ? null : pInputLens,
+                    (nuint)targetLengths.Length,
+                    durations.IsEmpty ? null : pDurations,
+                    (nuint)durations.Length,
+                    blankId,
+                    &loss
+                );
+                return st == 0u
+                    ? SynopResult<float>.Ok(loss)
+                    : SynopResult<float>.FromLastError(st);
+            }
+        }
+
+        public static unsafe SynopResult<TdtDecodeOutput> TdtGreedyDecode(
+            Tensor tokenLogits,
+            Tensor durationLogits,
+            ReadOnlySpan<nuint> durations,
+            uint blankId = 0u,
+            nuint maxSymbolsPerStep = 4,
+            nuint initialCap = 256,
+            bool includeTimestamps = true)
+        {
+            if (tokenLogits == null) return SynopResult<TdtDecodeOutput>.Err(SynopStatus.ErrNullPointer, "tokenLogits is null");
+            if (durationLogits == null) return SynopResult<TdtDecodeOutput>.Err(SynopStatus.ErrNullPointer, "durationLogits is null");
+
+            int cap = initialCap > 0 ? checked((int)initialCap) : 256;
+            uint[] tokens = new uint[cap];
+            nuint[]? timestamps = includeTimestamps ? new nuint[cap] : null;
+            nuint outLen = 0;
+            nuint framesSkipped = 0;
+
+            fixed (nuint* pDurations = durations)
+            {
+                uint st;
+                fixed (uint* pToks = tokens)
+                fixed (nuint* pTs = timestamps)
+                {
+                    st = NativeMethodsCompute.synop_tdt_greedy_decode(
+                        tokenLogits.RawHandle,
+                        durationLogits.RawHandle,
+                        durations.IsEmpty ? null : pDurations,
+                        (nuint)durations.Length,
+                        blankId,
+                        maxSymbolsPerStep,
+                        pToks,
+                        includeTimestamps ? pTs : null,
+                        (nuint)cap,
+                        &outLen,
+                        &framesSkipped
+                    );
+                }
+
+                if (st != 0u && outLen > (nuint)cap)
+                {
+                    cap = checked((int)outLen);
+                    tokens = new uint[cap];
+                    timestamps = includeTimestamps ? new nuint[cap] : null;
+                    fixed (uint* pToks = tokens)
+                    fixed (nuint* pTs = timestamps)
+                    {
+                        st = NativeMethodsCompute.synop_tdt_greedy_decode(
+                            tokenLogits.RawHandle,
+                            durationLogits.RawHandle,
+                            durations.IsEmpty ? null : pDurations,
+                            (nuint)durations.Length,
+                            blankId,
+                            maxSymbolsPerStep,
+                            pToks,
+                            includeTimestamps ? pTs : null,
+                            (nuint)cap,
+                            &outLen,
+                            &framesSkipped
+                        );
+                    }
+                }
+
+                if (st != 0u)
+                {
+                    return SynopResult<TdtDecodeOutput>.FromLastError(st);
+                }
+            }
+
+            int emitted = checked((int)outLen);
+            if (emitted == 0)
+            {
+                return SynopResult<TdtDecodeOutput>.Ok(
+                    new TdtDecodeOutput(Array.Empty<uint>(), Array.Empty<nuint>(), framesSkipped));
+            }
+            if (emitted != tokens.Length)
+            {
+                Array.Resize(ref tokens, emitted);
+                if (timestamps != null)
+                {
+                    Array.Resize(ref timestamps, emitted);
+                }
+            }
+            return SynopResult<TdtDecodeOutput>.Ok(
+                new TdtDecodeOutput(tokens, timestamps ?? Array.Empty<nuint>(), framesSkipped));
+        }
+
+        public static unsafe SynopResult<FastDctEncodeOutput> FastDctActionEncode(
+            Tensor actions,
+            float scale = 100.0f,
+            bool returnCoeffs = true)
+        {
+            if (actions == null) return SynopResult<FastDctEncodeOutput>.Err(SynopStatus.ErrNullPointer, "actions is null");
+
+            IntPtr rawTokens = IntPtr.Zero;
+            IntPtr rawCoeffs = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_fast_dct_action_encode(
+                actions.RawHandle,
+                scale,
+                &rawTokens,
+                returnCoeffs ? &rawCoeffs : null
+            );
+            return st == 0u
+                ? SynopResult<FastDctEncodeOutput>.Ok(
+                    new FastDctEncodeOutput(
+                        new Tensor(rawTokens),
+                        rawCoeffs != IntPtr.Zero ? new Tensor(rawCoeffs) : null))
+                : SynopResult<FastDctEncodeOutput>.FromLastError(st);
+        }
+
+        public static unsafe SynopResult<Tensor> FastDctActionDecode(
+            Tensor tokens,
+            float scale = 100.0f)
+        {
+            if (tokens == null) return SynopResult<Tensor>.Err(SynopStatus.ErrNullPointer, "tokens is null");
+
+            IntPtr raw = IntPtr.Zero;
+            uint st = NativeMethodsCompute.synop_fast_dct_action_decode(
+                tokens.RawHandle,
+                scale,
+                &raw
+            );
+            return st == 0u
+                ? SynopResult<Tensor>.Ok(new Tensor(raw))
+                : SynopResult<Tensor>.FromLastError(st);
         }
 
         // ========================================================================

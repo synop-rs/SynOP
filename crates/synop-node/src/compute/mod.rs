@@ -11,6 +11,7 @@ mod bwd_spatial_snn;
 mod optimizers_catalog;
 mod quant_fp8_fused;
 mod hybrid_loop_ops;
+mod multimodal_frontier;
 
 pub use core_ops::{
     NativeGenerator, compute_promote_dtypes, compute_resolve_flash_attn_version,
@@ -113,4 +114,10 @@ pub use quant_fp8_fused::{
 pub use hybrid_loop_ops::{
     compute_gated_deltaproduct_recurrence, compute_adaln_rmsnorm,
     compute_adaptive_delta_state_update,
+};
+pub use multimodal_frontier::{
+    TdtGreedyDecodeResult, compute_radial_spatiotemporal_attn,
+    compute_svg2_semantic_block_sparse_attn, compute_sage_smooth_quant_attn,
+    compute_tdt_transducer_forward_loss, compute_tdt_greedy_decode,
+    compute_fast_dct_action_encode, compute_fast_dct_action_decode,
 };

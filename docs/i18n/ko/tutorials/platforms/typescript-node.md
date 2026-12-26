@@ -34,6 +34,7 @@ cd ts && npm run build && npm test
 | **NAVER DLoop · `PerLoop`/`LastLoop` KV** | `nn.dloopStageConfidence` (`"sum_log_prob" \| "mean_log_prob" \| "product_prob"`), `serve.recurrentKvEffectiveSlots` (`"per_loop" \| "last_loop"`) | 추측 신뢰도 게이팅, 1-슬롯 `LastLoop` KV 정책 |
 | **보정 의사결정 · 에스컬레이션** | `serve.fitTemperatureNewton`, `serve.scoreDecisionCandidates`, `serve.computeCalibrationMetrics`, `serve.evaluateEscalationGate` | Newton 온도 보정, ECE/MCE/Brier/NLL, System-1/2 에스컬레이션 |
 | **RLCD · 탄력적 깊이 증류 · RL** | `rl.calibratedDecisionLoss`, `rl.rlcdReward`, `rl.ppoClipLossMasked`, `framework.depthLadderSchedule`, `framework.depthDistillationStep`, 20개 라이브 RL 트레이너 | 적정 점수 규칙 RLCD 손실·보상, Ladder/TopTeacher 탄력적 깊이 증류 |
+| **6대 멀티모달 · 루프 디퓨전 · 스트리밍 ASR · 피지컬 AI (15심볼)** | `compute.{radialSpatiotemporalAttn, svg2SemanticBlockSparseAttn, sageSmoothQuantAttn, tdtTransducerForwardLoss, tdtGreedyDecode, fastDctActionEncode, fastDctActionDecode}`, `nn.{rtcBlendPrefixInpaint, latentCycleShiftFrames}`, `framework.{meanFlowStep, shortcutScfmStep}`, `rl.{grpoGuardRegulatedRatio, negativeWerReward, reinflowStepLoss, fqlStep}` | 비디오 희소·Sage 어텐션, TDT ASR·`-WER`, FAST DCT·RTC 인페인팅, MeanFlow/SCFM/GRPO-Guard/ReinFlow/FQL |
 | **중앙 허브 트랜스파일러** | `SynopTranslateHub` (`supportedDialects`, `transpileHfConfig`, `weaveAll`, `verifyEquivalenceF32`, `certifyModelHub`, `translateSymbolThroughHub`) | 22개 N-API 심볼 중앙 허브 패리티 |
 
 ---
@@ -149,4 +150,5 @@ main();
 - [08 — 다중 언어 네이티브 연동 및 게임·모바일 엔진](../../guides/08-polyglot-interop-and-engines.html)
 - [보정 의사결정과 RLCD 핵심 개념](../../concepts/calibrated-decisions-and-rlcd.html)
 - [루프 모델과 DLoop 가속 핵심 개념](../../concepts/looped-models-and-dloop-acceleration.html)
+- [멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI 핵심 개념](../../concepts/multimodal-looped-diffusion-and-physical-ai.html)
 - [오류 코드와 문제 해결 사전](../../operations/error-codes-and-troubleshooting.html)

@@ -2864,4 +2864,31 @@ public final class NativeNn {
                     ValueLayout.JAVA_INT,
                     ValueLayout.ADDRESS));
 
+    // =========================================================================
+    // 14. Looped Diffusion & Real-Time Chunking (RTC) Stitching (2 functions)
+    // =========================================================================
+
+    public static final MethodHandle SYNOP_RTC_BLEND_PREFIX_INPAINT = SynopNativeLib.downcall(
+            "synop_rtc_blend_prefix_inpaint",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_FLOAT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG));
+
+    public static final MethodHandle SYNOP_LATENT_CYCLE_SHIFT_FRAMES = SynopNativeLib.downcall(
+            "synop_latent_cycle_shift_frames",
+            FunctionDescriptor.of(
+                    ValueLayout.JAVA_INT,
+                    ValueLayout.ADDRESS,
+                    ValueLayout.JAVA_LONG,
+                    ValueLayout.JAVA_BYTE,
+                    ValueLayout.ADDRESS));
+
 }

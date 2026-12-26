@@ -20,6 +20,9 @@ pub mod geo_graph_arch_cuda;
 #[forbid(unsafe_code)]
 pub mod moe_sparse_cpu;
 pub mod moe_sparse_cuda;
+#[forbid(unsafe_code)]
+pub mod multimodal_frontier_cpu;
+pub mod multimodal_frontier_cuda;
 pub mod portable_shaders;
 #[forbid(unsafe_code)]
 pub mod quant_linear_cpu;

@@ -350,6 +350,110 @@ namespace SynOP.Native
         public fixed byte Pad[7];
     }
 
+    /// <summary>Exact 64-byte C99 POD matching SynopMeanFlowResult (SYNOP_STATIC_ASSERT == 64).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopMeanFlowResult
+    {
+        public double R;
+        public double T;
+        public double IntervalSpan;
+        public double AdaptiveWeight;
+        public double MseLoss;
+        public double Loss;
+        public double EffectivePotentialLoss;
+        public double OneStepNfeResidual;
+    }
+
+    /// <summary>Exact 48-byte C99 POD matching SynopShortcutScfmResult (SYNOP_STATIC_ASSERT == 48).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopShortcutScfmResult
+    {
+        public double T;
+        public double StepSizeD;
+        public double ScLoss;
+        public double FmLoss;
+        public double CumulativeLoss;
+        public double TotalLoss;
+    }
+
+    /// <summary>Exact 40-byte C99 POD matching SynopGrpoGuardConfig (SYNOP_STATIC_ASSERT == 40).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopGrpoGuardConfig
+    {
+        public double TargetStd;
+        public double VarianceEps;
+        public double EpsLow;
+        public double EpsHigh;
+        public byte CenterLogRatios;
+        public byte AlwaysNormalize;
+        public fixed byte Pad0[6];
+    }
+
+    /// <summary>Exact 32-byte C99 POD matching SynopGrpoGuardResult (SYNOP_STATIC_ASSERT == 32).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopGrpoGuardResult
+    {
+        public double RawMean;
+        public double RawStd;
+        public double NormalizationScale;
+        public double ClipFraction;
+    }
+
+    /// <summary>Exact 56-byte C99 POD matching SynopReinFlowConfig (SYNOP_STATIC_ASSERT == 56).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopReinFlowConfig
+    {
+        public double ClipLow;
+        public double ClipHigh;
+        public double EntropyCoef;
+        public double KlBeta;
+        public double MinLogSigma;
+        public double MaxLogSigma;
+        public uint KlKind;
+        public byte UseDrGrpo;
+        public fixed byte Pad0[3];
+    }
+
+    /// <summary>Exact 64-byte C99 POD matching SynopReinFlowResult (SYNOP_STATIC_ASSERT == 64).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public unsafe struct SynopReinFlowResult
+    {
+        public double TotalLogProb;
+        public double ImportanceRatio;
+        public double PolicyLoss;
+        public double Entropy;
+        public double KlLoss;
+        public double ApproxKl;
+        public double TotalLoss;
+        public byte Clipped;
+        public fixed byte Pad0[7];
+    }
+
+    /// <summary>Exact 40-byte C99 POD matching SynopFqlConfig (SYNOP_STATIC_ASSERT == 40).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopFqlConfig
+    {
+        public double Gamma;
+        public double AlphaDistill;
+        public double BcWeight;
+        public double CriticWeight;
+        public double ActorWeight;
+    }
+
+    /// <summary>Exact 64-byte C99 POD matching SynopFqlResult (SYNOP_STATIC_ASSERT == 64).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SynopFqlResult
+    {
+        public double BcLoss;
+        public double TdTarget;
+        public double TdError;
+        public double CriticLoss;
+        public double DistillMse;
+        public double ActorLoss;
+        public double TotalLoss;
+        public double DQPred;
+    }
+
     /// <summary>
     /// Stage 4 Layer 6 Universal RL P/Invoke declarations over Pure C99 `synop_c_rl.h` (`libsynop_ffi`).
     /// Covers 100.0% of `synop_c_rl.h` (113 functions, 19 PODs, 16 opaque handles, 7 callback typedefs)
@@ -1387,6 +1491,105 @@ namespace SynOP.Native
             double anchorKlWeight,
             double* outDStudentLogitsOrNull,
             SynopDepthDistillationResult* outResult
+        );
+
+        // ============================================================================
+        // 13. Multimodal & Physical AI Distillation / RL Primitives (6 symbols)
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_mean_flow_step(
+            double* uPred,
+            double* vT,
+            double* jvpDuDt,
+            nuint dim,
+            double r,
+            double t,
+            double adaptiveP,
+            double adaptiveC,
+            byte hasJvpClipNorm,
+            double jvpClipNorm,
+            double* outUTargetOrNull,
+            double* outDUPredOrNull,
+            SynopMeanFlowResult* outResult
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_shortcut_scfm_step(
+            double* s2d,
+            double* s1,
+            double* s2,
+            nuint dim,
+            double t,
+            double stepSizeD,
+            double* fmSBaseOrNull,
+            double* fmVTrueOrNull,
+            double* cumulativeTargetOrNull,
+            double scWeight,
+            double fmWeight,
+            double cumulativeWeight,
+            double* outSTargetOrNull,
+            double* outDS2dOrNull,
+            double* outDSBaseOrNull,
+            SynopShortcutScfmResult* outResult
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_grpo_guard_regulated_ratio(
+            double* groupLogRatios,
+            nuint groupSize,
+            SynopGrpoGuardConfig* configOrNull,
+            double* outNormalizedLogRatiosOrNull,
+            double* outUnclippedRatiosOrNull,
+            double* outRegulatedRatiosOrNull,
+            SynopGrpoGuardResult* outResult
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_negative_wer_reward(
+            byte** referenceWords,
+            nuint referenceCount,
+            byte** hypothesisWords,
+            nuint hypothesisCount,
+            double* outReward
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_reinflow_step_loss(
+            double* muFlat,
+            double* logSigmaFlat,
+            double* nextActionsFlat,
+            nuint numSteps,
+            nuint actionDim,
+            double oldLogProb,
+            double advantage,
+            byte hasRefLogProb,
+            double refLogProb,
+            SynopReinFlowConfig* configOrNull,
+            double* outPerStepLogProbsOrNull,
+            double* outDMuFlatOrNull,
+            double* outDLogSigmaFlatOrNull,
+            SynopReinFlowResult* outResult
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_fql_step(
+            double* vPred,
+            double* a0Noise,
+            double* a1Data,
+            double* a1Step,
+            double* aFlowSg,
+            double* dQDa,
+            nuint actionDim,
+            double qPred,
+            double reward,
+            byte done,
+            double nextTargetQ,
+            double q1Step,
+            SynopFqlConfig* configOrNull,
+            double* outDVPredOrNull,
+            double* outDA1StepOrNull,
+            SynopFqlResult* outResult
         );
     }
 }

@@ -65,7 +65,7 @@
     {
       "slug": "05-universal-rl-and-post-training",
       "title": "05. RL universal y postentrenamiento",
-      "desc": "20 entrenadores activos de RL y destilación con callbacks para LLM, difusión, vídeo, Audio-LM y control"
+      "desc": "31 entrenadores activos de RL y postentrenamiento (15 RL, 11 Distill, 4 Alignment, 1 SFT) para LLM, difusión, vídeo, ASR e IA física"
     },
     {
       "slug": "06-deep-diagnostics-suite",

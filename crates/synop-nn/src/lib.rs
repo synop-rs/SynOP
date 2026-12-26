@@ -27,6 +27,7 @@ pub mod layer;
 pub mod layers;
 pub mod linear_attn;
 pub mod llama;
+pub mod looped_diffusion_mobius;
 pub mod looped_transformer;
 pub mod module;
 pub mod moe;
@@ -86,6 +87,12 @@ pub use linear_attn::{
     SequenceMixer, SequenceMixerKind,
 };
 pub use llama::{LlamaBlock, LlamaConfig, LlamaForCausalLM};
+pub use looped_diffusion_mobius::{
+    DualLoopStateCarry, FeatureCacheForecaster, FlowMapConditioner, LatentCycleShiftSchedule,
+    LoopedDiTBlock, LoopedDiTConfig, MobiusAttentionReasoner, MobiusBackwardResidual,
+    MobiusDecoupledBlock, MobiusDecoupledConfig, MobiusReasoningOutput, RtcChunkStitcher,
+    SharedMemoryFfnPool, TaylorSeerForecaster, TransportFormulation,
+};
 pub use looped_transformer::{
     InputInjectionMode, LoopedTransformerBlock, LoopedTransformerConfig,
 };

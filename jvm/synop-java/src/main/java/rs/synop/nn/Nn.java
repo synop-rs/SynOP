@@ -178,4 +178,100 @@ public final class Nn {
             throw NativeCore.wrapThrowable(t);
         }
     }
+
+    // =========================================================================
+    // 14. Looped Diffusion & Real-Time Chunking (RTC) Stitching
+    // =========================================================================
+
+    /**
+     * Real-Time Chunking (RTC) prefix-preserving action chunk stitcher
+     * ({@code synop_rtc_blend_prefix_inpaint}).
+     */
+    public static SynopResult<float[]> rtcBlendPrefixInpaint(
+            float[] prevChunk,
+            float[] proposedChunk,
+            long horizon,
+            long actionDim,
+            long committedPrefixLen,
+            long delaySteps,
+            float softMaskDecay) {
+        if (prevChunk == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "prevChunk is null");
+        }
+        if (proposedChunk == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "proposedChunk is null");
+        }
+        if (horizon <= 0L || actionDim <= 0L) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "rtcBlendPrefixInpaint requires horizon > 0 and actionDim > 0");
+        }
+        long total;
+        try {
+            total = Math.multiplyExact(horizon, actionDim);
+        } catch (ArithmeticException e) {
+            return SynopResult.err(SynopStatus.ERR_INVALID_ARG, "horizon * actionDim overflow");
+        }
+        if (total > Integer.MAX_VALUE) {
+            return SynopResult.err(SynopStatus.ERR_INVALID_ARG, "output length exceeds int range");
+        }
+        if (prevChunk.length != (int) total) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "prevChunk length must equal horizon * actionDim");
+        }
+        if (proposedChunk.length != (int) total) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "proposedChunk length must equal horizon * actionDim");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment prevSeg = arena.allocateFrom(ValueLayout.JAVA_FLOAT, prevChunk);
+            MemorySegment propSeg = arena.allocateFrom(ValueLayout.JAVA_FLOAT, proposedChunk);
+            MemorySegment outSeg = arena.allocate(ValueLayout.JAVA_FLOAT, total);
+            int status = (int) NativeNn.SYNOP_RTC_BLEND_PREFIX_INPAINT.invokeExact(
+                    prevSeg,
+                    propSeg,
+                    horizon,
+                    actionDim,
+                    committedPrefixLen,
+                    delaySteps,
+                    softMaskDecay,
+                    outSeg,
+                    total);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(NnTensorBridge.readFloatSlice(outSeg, total));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    /**
+     * Circular frame-axis latent shift/unshift over a 4D {@code [B, F, S, D]} video latent tensor
+     * ({@code synop_latent_cycle_shift_frames}).
+     */
+    public static SynopResult<Tensor> latentCycleShiftFrames(
+            Tensor videoLatent,
+            long shiftOffset,
+            boolean inverse) {
+        if (videoLatent == null) {
+            return SynopResult.err(SynopStatus.ERR_NULL_POINTER, "videoLatent is null");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outHandle = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeNn.SYNOP_LATENT_CYCLE_SHIFT_FRAMES.invokeExact(
+                    NnTensorBridge.unwrap(videoLatent),
+                    shiftOffset,
+                    (byte) (inverse ? 1 : 0),
+                    outHandle);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(NnTensorBridge.wrap(outHandle.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
 }

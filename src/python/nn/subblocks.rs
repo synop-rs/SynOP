@@ -211,7 +211,7 @@ impl PyUniversalMoeRouter {
     #[pyo3(signature = (x, batch_size=1))]
     fn route<'py>(&self, py: Python<'py>, x: &PyTensor, batch_size: usize) -> PyResult<Bound<'py, PyDict>> {
         let ctx = cpu_ctx()?;
-        let n_tok = x.inner.dims()[0] as usize;
+        let n_tok = x.inner.dims()[0];
         let seq_len = (n_tok / batch_size.max(1)).max(1);
         let plan: MoeRoutingPlan = self
             .inner

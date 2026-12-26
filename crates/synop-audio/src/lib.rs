@@ -6,12 +6,15 @@
 //! - [`frontend`]: `LogMelFrontend`, `MfccFrontend`, `SpecAugmentTransform`, `GriffinLimVocoder`,
 //!   `SincResampler`, `MuLawCodec`
 //! - [`models`]: `ConformerBlock`, `RnntTransducerModel`, `ResidualVectorQuantizer`, `FsqQuantizer`
+//! - [`streaming_tdt`]: `TdtTransducerHead` (Parakeet-TDT), `ErgodicSlidingWindowEncoder`
+//!   (Moonshine v2), `DelayedStreamsCodecAdapter` (Moshi / Kyutai STT)
 
 #![forbid(unsafe_code)]
 
 pub mod dsp;
 pub mod frontend;
 pub mod models;
+pub mod streaming_tdt;
 
 pub use dsp::{
     amplitude_to_db, cmvn_normalize, compute_deltas, dct_ii_matrix, griffin_lim, istft,
@@ -26,3 +29,7 @@ pub use frontend::{
     TimeStretchTransform,
 };
 pub use models::{ConformerBlock, FsqQuantizer, ResidualVectorQuantizer, RnntTransducerModel};
+pub use streaming_tdt::{
+    AlignedDuplexStreams, DelayedStreamsCodecAdapter, ErgodicEncoderState,
+    ErgodicSlidingWindowEncoder, TdtTransducerHead,
+};

@@ -2671,3 +2671,37 @@ export function dloopStageConfidence(
 ): number {
   return native.nnDloopStageConfidence(Array.from(probs), metric);
 }
+
+// ============================================================================
+// Looped Diffusion & Real-Time Chunking (RTC) Robotics Stitching
+// ============================================================================
+
+export function rtcBlendPrefixInpaint(
+  prevChunk: Float32Array | readonly number[],
+  proposedChunk: Float32Array | readonly number[],
+  horizon: number,
+  actionDim: number,
+  committedPrefixLen: number,
+  delaySteps: number,
+  softMaskDecay = 3.0,
+): Float32Array {
+  return native.nnRtcBlendPrefixInpaint(
+    toF32(prevChunk),
+    toF32(proposedChunk),
+    horizon,
+    actionDim,
+    committedPrefixLen,
+    delaySteps,
+    softMaskDecay,
+  );
+}
+
+export function latentCycleShiftFrames(
+  videoLatent: Tensor,
+  shiftOffset: number,
+  inverse = false,
+): Tensor {
+  return wrapNativeTensor(
+    native.nnLatentCycleShiftFrames(unwrapNativeTensor(videoLatent), shiftOffset, inverse),
+  );
+}

@@ -2251,5 +2251,30 @@ namespace SynOP.Native
             uint metricTag,
             float* outScore
         );
+
+        // ============================================================================
+        // 14. Looped Diffusion & Real-Time Chunking (RTC) Stitching
+        // ============================================================================
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_rtc_blend_prefix_inpaint(
+            float* prevChunk,
+            float* proposedChunk,
+            nuint horizon,
+            nuint actionDim,
+            nuint committedPrefixLen,
+            nuint delaySteps,
+            float softMaskDecay,
+            float* outBlended,
+            nuint outCap
+        );
+
+        [DllImport(SynopNativeLib.LibName, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern uint synop_latent_cycle_shift_frames(
+            IntPtr videoLatent,
+            nuint shiftOffset,
+            byte inverse,
+            IntPtr* outTensor
+        );
     }
 }

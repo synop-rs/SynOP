@@ -1224,6 +1224,76 @@ SynopStatus synop_compute_adaptive_delta_state_update(
     SynopTensorHandle** out_tensor
 );
 
+/* 10h. Multimodal Frontier Ops: Radial Attention, SVG2, SageAttention,
+ *      TDT Transducer Loss/Decode & FAST DCT Action Codec */
+SynopStatus synop_radial_spatiotemporal_attn(
+    const SynopTensorHandle* q,
+    const SynopTensorHandle* k,
+    const SynopTensorHandle* v,
+    size_t frames,
+    size_t spatial_tokens,
+    size_t base_band_width,
+    uint8_t causal_temporal,
+    SynopTensorHandle** out_tensor,
+    float* out_density_or_null
+);
+SynopStatus synop_svg2_semantic_block_sparse_attn(
+    const SynopTensorHandle* q,
+    const SynopTensorHandle* k,
+    const SynopTensorHandle* v,
+    size_t num_clusters,
+    size_t top_k_clusters,
+    size_t kmeans_iters,
+    uint8_t causal,
+    SynopTensorHandle** out_tensor,
+    float* out_density_or_null
+);
+SynopStatus synop_sage_smooth_quant_attn(
+    const SynopTensorHandle* q,
+    const SynopTensorHandle* k,
+    const SynopTensorHandle* v,
+    size_t block_size,
+    uint8_t causal,
+    SynopTensorHandle** out_tensor
+);
+SynopStatus synop_tdt_transducer_forward_loss(
+    const SynopTensorHandle* token_logits,
+    const SynopTensorHandle* duration_logits,
+    const uint32_t* targets_flat,
+    size_t targets_flat_len,
+    const size_t* target_lengths,
+    const size_t* input_lengths,
+    size_t batch_size,
+    const size_t* durations,
+    size_t num_durations,
+    uint32_t blank_id,
+    float* out_loss
+);
+SynopStatus synop_tdt_greedy_decode(
+    const SynopTensorHandle* token_logits,
+    const SynopTensorHandle* duration_logits,
+    const size_t* durations,
+    size_t num_durations,
+    uint32_t blank_id,
+    size_t max_symbols_per_step,
+    uint32_t* out_tokens,
+    size_t* out_timestamps_or_null,
+    size_t out_cap,
+    size_t* out_len,
+    size_t* out_frames_skipped_or_null
+);
+SynopStatus synop_fast_dct_action_encode(
+    const SynopTensorHandle* actions,
+    float scale,
+    SynopTensorHandle** out_tokens_i32,
+    SynopTensorHandle** out_coeffs_f32_or_null
+);
+SynopStatus synop_fast_dct_action_decode(
+    const SynopTensorHandle* tokens,
+    float scale,
+    SynopTensorHandle** out_actions
+);
+
 /* 11. Kernel Catalog & 331/331 Parity Witness */
 SynopStatus synop_compute_kernel_catalog(SynopComputeKernelCatalog* out);
 

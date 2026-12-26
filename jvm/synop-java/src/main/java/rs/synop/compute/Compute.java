@@ -21,6 +21,7 @@ import rs.synop.compute.ComputeOutputs.AelifStepOutput;
 import rs.synop.compute.ComputeOutputs.BatchNorm2dOutput;
 import rs.synop.compute.ComputeOutputs.BinaryBwdOutput;
 import rs.synop.compute.ComputeOutputs.ConvBwdOutput;
+import rs.synop.compute.ComputeOutputs.FastDctEncodeOutput;
 import rs.synop.compute.ComputeOutputs.FlashAttnOutput;
 import rs.synop.compute.ComputeOutputs.Fp8QuantizedWeight;
 import rs.synop.compute.ComputeOutputs.FusedResidualRmsNormOutput;
@@ -37,8 +38,10 @@ import rs.synop.compute.ComputeOutputs.RmsNormBwdOutput;
 import rs.synop.compute.ComputeOutputs.RmsNormOutput;
 import rs.synop.compute.ComputeOutputs.SdpaBwdOutput;
 import rs.synop.compute.ComputeOutputs.SdpaOutput;
+import rs.synop.compute.ComputeOutputs.SparseAttnOutput;
 import rs.synop.compute.ComputeOutputs.SsmScanBwdOutput;
 import rs.synop.compute.ComputeOutputs.SsmScanOutput;
+import rs.synop.compute.ComputeOutputs.TdtDecodeOutput;
 import rs.synop.compute.ComputeOutputs.TripletLossGrads;
 import rs.synop.compute.ComputeOutputs.TttLinearStepOutput;
 import rs.synop.compute.ComputeOutputs.ValueIndexPair;
@@ -2782,6 +2785,286 @@ public final class Compute {
                 return SynopResult.fromNativeError(status);
             }
             return SynopResult.ok(TensorBridge.wrap(out.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    // =========================================================================
+    // 10h. Multimodal Frontier Ops: Radial Attention, SVG2, SageAttention,
+    //      TDT Transducer Loss/Decode & FAST DCT Action Codec
+    // =========================================================================
+
+    public static SynopResult<SparseAttnOutput> radialSpatiotemporalAttn(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            long frames,
+            long spatialTokens,
+            long baseBandWidth,
+            boolean causalTemporal) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outHandle = arena.allocate(ValueLayout.ADDRESS);
+            MemorySegment outDensity = arena.allocate(ValueLayout.JAVA_FLOAT);
+            int status = (int) NativeCompute.SYNOP_RADIAL_SPATIOTEMPORAL_ATTN.invokeExact(
+                    TensorBridge.unwrap(q),
+                    TensorBridge.unwrap(k),
+                    TensorBridge.unwrap(v),
+                    frames,
+                    spatialTokens,
+                    baseBandWidth,
+                    (byte) (causalTemporal ? 1 : 0),
+                    outHandle,
+                    outDensity);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new SparseAttnOutput(
+                    TensorBridge.wrap(outHandle.get(ValueLayout.ADDRESS, 0L)),
+                    outDensity.get(ValueLayout.JAVA_FLOAT, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<SparseAttnOutput> svg2SemanticBlockSparseAttn(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            long numClusters,
+            long topKClusters,
+            long kmeansIters,
+            boolean causal) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outHandle = arena.allocate(ValueLayout.ADDRESS);
+            MemorySegment outDensity = arena.allocate(ValueLayout.JAVA_FLOAT);
+            int status = (int) NativeCompute.SYNOP_SVG2_SEMANTIC_BLOCK_SPARSE_ATTN.invokeExact(
+                    TensorBridge.unwrap(q),
+                    TensorBridge.unwrap(k),
+                    TensorBridge.unwrap(v),
+                    numClusters,
+                    topKClusters,
+                    kmeansIters,
+                    (byte) (causal ? 1 : 0),
+                    outHandle,
+                    outDensity);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(new SparseAttnOutput(
+                    TensorBridge.wrap(outHandle.get(ValueLayout.ADDRESS, 0L)),
+                    outDensity.get(ValueLayout.JAVA_FLOAT, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> sageSmoothQuantAttn(
+            Tensor q,
+            Tensor k,
+            Tensor v,
+            long blockSize,
+            boolean causal) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outHandle = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_SAGE_SMOOTH_QUANT_ATTN.invokeExact(
+                    TensorBridge.unwrap(q),
+                    TensorBridge.unwrap(k),
+                    TensorBridge.unwrap(v),
+                    blockSize,
+                    (byte) (causal ? 1 : 0),
+                    outHandle);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(outHandle.get(ValueLayout.ADDRESS, 0L)));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Float> tdtTransducerForwardLoss(
+            Tensor tokenLogits,
+            Tensor durationLogits,
+            int[] targetsFlat,
+            long[] targetLengths,
+            long[] inputLengths,
+            long[] durations,
+            int blankId) {
+        if (targetLengths != null && inputLengths != null
+                && targetLengths.length != inputLengths.length) {
+            return SynopResult.err(
+                    SynopStatus.ERR_INVALID_ARG,
+                    "targetLengths and inputLengths must have equal batch_size length");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment targetsSeg = (targetsFlat == null || targetsFlat.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_INT, targetsFlat);
+            long targetsLen = targetsFlat == null ? 0L : targetsFlat.length;
+            MemorySegment targetLensSeg = (targetLengths == null || targetLengths.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_LONG, targetLengths);
+            MemorySegment inputLensSeg = (inputLengths == null || inputLengths.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_LONG, inputLengths);
+            long batchSize = targetLengths == null ? 0L : targetLengths.length;
+            MemorySegment durationsSeg = (durations == null || durations.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_LONG, durations);
+            long numDurations = durations == null ? 0L : durations.length;
+            MemorySegment outLoss = arena.allocate(ValueLayout.JAVA_FLOAT);
+            int status = (int) NativeCompute.SYNOP_TDT_TRANSDUCER_FORWARD_LOSS.invokeExact(
+                    TensorBridge.unwrap(tokenLogits),
+                    TensorBridge.unwrap(durationLogits),
+                    targetsSeg,
+                    targetsLen,
+                    targetLensSeg,
+                    inputLensSeg,
+                    batchSize,
+                    durationsSeg,
+                    numDurations,
+                    blankId,
+                    outLoss);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(outLoss.get(ValueLayout.JAVA_FLOAT, 0L));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<TdtDecodeOutput> tdtGreedyDecode(
+            Tensor tokenLogits,
+            Tensor durationLogits,
+            long[] durations,
+            int blankId,
+            long maxSymbolsPerStep) {
+        return tdtGreedyDecode(
+                tokenLogits, durationLogits, durations, blankId, maxSymbolsPerStep, 256L, true);
+    }
+
+    public static SynopResult<TdtDecodeOutput> tdtGreedyDecode(
+            Tensor tokenLogits,
+            Tensor durationLogits,
+            long[] durations,
+            int blankId,
+            long maxSymbolsPerStep,
+            long initialCap,
+            boolean includeTimestamps) {
+        long cap = initialCap > 0L ? initialCap : 256L;
+        if (cap > Integer.MAX_VALUE) {
+            return SynopResult.err(SynopStatus.ERR_INVALID_ARG, "initialCap exceeds int range");
+        }
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment durationsSeg = (durations == null || durations.length == 0)
+                    ? MemorySegment.NULL
+                    : arena.allocateFrom(ValueLayout.JAVA_LONG, durations);
+            long numDurations = durations == null ? 0L : durations.length;
+            MemorySegment outTokens = arena.allocate(ValueLayout.JAVA_INT, cap);
+            MemorySegment outTs = includeTimestamps
+                    ? arena.allocate(ValueLayout.JAVA_LONG, cap)
+                    : MemorySegment.NULL;
+            MemorySegment outLen = arena.allocate(ValueLayout.JAVA_LONG);
+            MemorySegment outSkipped = arena.allocate(ValueLayout.JAVA_LONG);
+
+            int status = (int) NativeCompute.SYNOP_TDT_GREEDY_DECODE.invokeExact(
+                    TensorBridge.unwrap(tokenLogits),
+                    TensorBridge.unwrap(durationLogits),
+                    durationsSeg,
+                    numDurations,
+                    blankId,
+                    maxSymbolsPerStep,
+                    outTokens,
+                    outTs,
+                    cap,
+                    outLen,
+                    outSkipped);
+            long emitted = outLen.get(ValueLayout.JAVA_LONG, 0L);
+            if (status != SynopStatus.OK.code() && emitted > cap) {
+                if (emitted > Integer.MAX_VALUE) {
+                    return SynopResult.err(
+                            SynopStatus.ERR_INVALID_ARG,
+                            "emitted token count exceeds int range: " + emitted);
+                }
+                cap = emitted;
+                outTokens = arena.allocate(ValueLayout.JAVA_INT, cap);
+                outTs = includeTimestamps
+                        ? arena.allocate(ValueLayout.JAVA_LONG, cap)
+                        : MemorySegment.NULL;
+                status = (int) NativeCompute.SYNOP_TDT_GREEDY_DECODE.invokeExact(
+                        TensorBridge.unwrap(tokenLogits),
+                        TensorBridge.unwrap(durationLogits),
+                        durationsSeg,
+                        numDurations,
+                        blankId,
+                        maxSymbolsPerStep,
+                        outTokens,
+                        outTs,
+                        cap,
+                        outLen,
+                        outSkipped);
+                emitted = outLen.get(ValueLayout.JAVA_LONG, 0L);
+            }
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            long skipped = outSkipped.get(ValueLayout.JAVA_LONG, 0L);
+            if (emitted == 0L) {
+                return SynopResult.ok(new TdtDecodeOutput(new int[0], new long[0], skipped));
+            }
+            int[] tokArr = outTokens
+                    .asSlice(0L, emitted * ValueLayout.JAVA_INT.byteSize())
+                    .toArray(ValueLayout.JAVA_INT);
+            long[] tsArr = includeTimestamps
+                    ? outTs.asSlice(0L, emitted * ValueLayout.JAVA_LONG.byteSize())
+                            .toArray(ValueLayout.JAVA_LONG)
+                    : new long[0];
+            return SynopResult.ok(new TdtDecodeOutput(tokArr, tsArr, skipped));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<FastDctEncodeOutput> fastDctActionEncode(
+            Tensor actions,
+            float scale,
+            boolean returnCoeffs) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outTokens = arena.allocate(ValueLayout.ADDRESS);
+            MemorySegment outCoeffs = returnCoeffs
+                    ? arena.allocate(ValueLayout.ADDRESS)
+                    : MemorySegment.NULL;
+            int status = (int) NativeCompute.SYNOP_FAST_DCT_ACTION_ENCODE.invokeExact(
+                    TensorBridge.unwrap(actions),
+                    scale,
+                    outTokens,
+                    outCoeffs);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            Tensor tokTensor = TensorBridge.wrap(outTokens.get(ValueLayout.ADDRESS, 0L));
+            Tensor coeffTensor = returnCoeffs
+                    ? TensorBridge.wrap(outCoeffs.get(ValueLayout.ADDRESS, 0L))
+                    : null;
+            return SynopResult.ok(new FastDctEncodeOutput(tokTensor, coeffTensor));
+        } catch (Throwable t) {
+            throw NativeCore.wrapThrowable(t);
+        }
+    }
+
+    public static SynopResult<Tensor> fastDctActionDecode(Tensor tokens, float scale) {
+        try (Arena arena = Arena.ofConfined()) {
+            MemorySegment outActions = arena.allocate(ValueLayout.ADDRESS);
+            int status = (int) NativeCompute.SYNOP_FAST_DCT_ACTION_DECODE.invokeExact(
+                    TensorBridge.unwrap(tokens),
+                    scale,
+                    outActions);
+            if (status != SynopStatus.OK.code()) {
+                return SynopResult.fromNativeError(status);
+            }
+            return SynopResult.ok(TensorBridge.wrap(outActions.get(ValueLayout.ADDRESS, 0L)));
         } catch (Throwable t) {
             throw NativeCore.wrapThrowable(t);
         }

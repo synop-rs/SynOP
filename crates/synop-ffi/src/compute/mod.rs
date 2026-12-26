@@ -19,6 +19,7 @@ mod extra_attn_rng;
 mod backward;
 mod quant_fused;
 mod hybrid_loop;
+mod multimodal_frontier;
 mod catalog;
 
 pub use types::{
@@ -111,6 +112,12 @@ pub use quant_fused::{
 pub use hybrid_loop::{
     synop_compute_adaln_rmsnorm, synop_compute_adaptive_delta_state_update,
     synop_compute_gated_deltaproduct_recurrence,
+};
+
+pub use multimodal_frontier::{
+    synop_fast_dct_action_decode, synop_fast_dct_action_encode, synop_radial_spatiotemporal_attn,
+    synop_sage_smooth_quant_attn, synop_svg2_semantic_block_sparse_attn, synop_tdt_greedy_decode,
+    synop_tdt_transducer_forward_loss,
 };
 
 pub use catalog::synop_compute_kernel_catalog;

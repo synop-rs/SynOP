@@ -49,6 +49,7 @@ from synop import autograd, compute, dist, distill, dtype, framework, inspect, i
 | **NAVER DLoop · `PerLoop`/`LastLoop` KV** | `nn.dloop_stage_confidence` (`metric="sum_log_prob" \| "mean_log_prob" \| "product_prob"`), `serve.recurrent_kv_effective_slots` (`"per_loop"` / `"last_loop"`), `serve.PagedKvPool` | 신뢰도 게이트 추측 디코딩, 1-슬롯 `LastLoop` KV 정책 |
 | **보정 의사결정 · 에스컬레이션** | `serve.fit_temperature_newton`, `serve.score_decision_candidates`, `serve.compute_calibration_metrics`, `serve.evaluate_escalation_gate` | Newton-Raphson 온도 보정, ECE/MCE/Brier/NLL, System-1/2 게이트 |
 | **RLCD · 탄력적 깊이 증류 · RL** | `rl.calibrated_decision_loss`, `rl.rlcd_reward`, `rl.ppo_clip_loss_masked`, `distill.depth_ladder_schedule`, `distill.depth_distillation_step` | 적정 점수 규칙 RLCD 손실·보상, Ladder/TopTeacher 탄력적 깊이 증류 |
+| **6대 멀티모달 · 루프 디퓨전 · 스트리밍 ASR · 피지컬 AI (15심볼)** | `compute.{radial_spatiotemporal_attn, svg2_semantic_block_sparse_attn, sage_smooth_quant_attn, tdt_transducer_forward_loss, tdt_greedy_decode, fast_dct_action_encode, fast_dct_action_decode}`, `nn.{rtc_blend_prefix_inpaint, latent_cycle_shift_frames}`, `distill.{mean_flow_step, shortcut_scfm_step}`, `rl.{grpo_guard_regulated_ratio, negative_wer_reward, reinflow_step_loss, fql_step}` | 비디오 희소·Sage 어텐션, TDT ASR·`-WER`, FAST DCT·RTC 인페인팅, MeanFlow/SCFM/GRPO-Guard/ReinFlow/FQL (0 NumPy) |
 | **저장 · 진단 · 중앙 허브** | `io.save_safetensors`, `io.load_safetensors`, `io.GgufFile`, `inspect.JacobianLens`, `framework.DiagnosticsCallback`, `translate.transpile_code`, `translate.rewrite_source`, `translate.translate_symbol_through_hub` | 무피클 입출력, 심층 진단, PyTorch/JAX/HF 양방향 변환 |
 
 ---
@@ -56,10 +57,14 @@ from synop import autograd, compute, dist, distill, dtype, framework, inspect, i
 ## 5. 복사·실행 가능한 End-to-End 예제 (무 NumPy / 무 PyTorch)
 
 저장소의 실행 예제:
+- 6대 멀티모달·루프 디퓨전·스트리밍 ASR·피지컬 AI 퀵스타트(15심볼, 0 NumPy): [`examples/python/multimodal_6domains_quickstart.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/multimodal_6domains_quickstart.py)
 - 종합 예제(FP8·GDP/AdaLN·DLoop·`LastLoop`·보정 의사결정·RLCD·깊이 증류): [`examples/python/05_quant_decision_looped_dloop.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/05_quant_decision_looped_dloop.py)
 - 입문 학습 예제(MNIST 2층 MLP): [`examples/python/01_mnist_basics.py`](https://github.com/synop-rs/SynOP/blob/main/examples/python/01_mnist_basics.py)
 
 ```bash
+# 6대 멀티모달·피지컬 AI 퀵스타트 실행 (0 NumPy)
+CUDA_VISIBLE_DEVICES= .venv/bin/python examples/python/multimodal_6domains_quickstart.py
+
 # 종합 End-to-End 예제 실행
 CUDA_VISIBLE_DEVICES= .venv/bin/python examples/python/05_quant_decision_looped_dloop.py
 
@@ -153,4 +158,5 @@ CUDA_VISIBLE_DEVICES= .venv/bin/pytest -q tests/python/
 - [08 — 다중 언어 네이티브 연동 및 게임·모바일 엔진](../../guides/08-polyglot-interop-and-engines.html)
 - [보정 의사결정과 RLCD 핵심 개념](../../concepts/calibrated-decisions-and-rlcd.html)
 - [루프 모델과 DLoop 가속 핵심 개념](../../concepts/looped-models-and-dloop-acceleration.html)
+- [멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI 핵심 개념](../../concepts/multimodal-looped-diffusion-and-physical-ai.html)
 - [오류 코드와 문제 해결 사전](../../operations/error-codes-and-troubleshooting.html)

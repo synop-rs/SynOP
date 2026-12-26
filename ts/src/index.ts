@@ -130,6 +130,9 @@ export type {
   GatedDeltaProductOutput,
   GroupInt4PackedOutput,
   GgufQuantSchemeName,
+  SparseAttnOutput,
+  FastDctActionEncodeOutput,
+  TdtGreedyDecodeResult,
 } from "./compute.js";
 export type { DLoopConfidenceMetricName } from "./nn.js";
 export type {
@@ -143,11 +146,22 @@ export type {
   DepthDistillationDivergenceName,
   DepthDistillationOptions,
   DepthDistillationStepResult,
+  MeanFlowOptions,
+  MeanFlowStepResult,
+  ShortcutScfmOptions,
+  ShortcutScfmStepResult,
 } from "./framework.js";
 export type {
   ProperScoringRuleName,
   CalibratedLossResult,
   MaskedPolicyLossResult,
+  GrpoGuardOptions,
+  GrpoGuardRatioResult,
+  ReinFlowOptions,
+  ReinFlowStepResult,
+  FqlStepInput,
+  FqlOptions,
+  FqlStepResult,
 } from "./rl.js";
 
 export { algebra, geometry, analysis } from "./math_engines.js";

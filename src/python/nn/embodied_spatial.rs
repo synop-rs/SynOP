@@ -330,11 +330,14 @@ impl PyHardwareAwareConfidenceScheduler {
     #[new]
     #[pyo3(signature = (min_len=1, max_len=16, survival_stop_threshold=0.25))]
     fn new(min_len: usize, max_len: usize, survival_stop_threshold: f32) -> Self {
-        let mut inner = HardwareAwareConfidenceScheduler::default();
-        inner.min_len = min_len;
-        inner.max_len = max_len;
-        inner.survival_stop_threshold = survival_stop_threshold;
-        Self { inner }
+        Self {
+            inner: HardwareAwareConfidenceScheduler {
+                min_len,
+                max_len,
+                survival_stop_threshold,
+                ..Default::default()
+            },
+        }
     }
     fn should_stop_drafting(&self, step_confidences: Vec<f32>) -> bool {
         self.inner.should_stop_drafting(&step_confidences)

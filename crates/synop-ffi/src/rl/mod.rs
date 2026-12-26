@@ -25,6 +25,7 @@ mod adapters;
 mod trainers;
 mod calibrated_masked;
 mod depth_distill;
+mod multimodal_training;
 #[cfg(test)]
 mod live_bridge_tests;
 
@@ -39,17 +40,19 @@ pub use types::{
     SYNOP_RL_PREF_ALGO_KTO, SYNOP_RL_PREF_ALGO_ORPO, SYNOP_RL_SCORING_BRIER,
     SYNOP_RL_SCORING_HYBRID, SYNOP_RL_SCORING_LOG, SYNOP_RL_SCORING_SPHERICAL,
     SynopCachedRefPolicyHandle, SynopCompositeRewardHandle, SynopDepthDistillationResult,
-    SynopDpoTrainerHandle, SynopGaeEstimatorHandle, SynopGrpoNormalizerHandle,
-    SynopGrpoTrainerHandle, SynopNoOpWeightSyncHandle, SynopOpdTrainerHandle,
-    SynopPpoTrainerHandle, SynopPrioritizedReplayBufferHandle, SynopReplayBatchHandle,
-    SynopRewardTrainerHandle, SynopRlAlignmentSpan, SynopRlApplyStepFn,
-    SynopRlCalibratedLossResult, SynopRlCatalog, SynopRlDiffusionDpoSummary, SynopRlDpoConfig,
-    SynopRlDropFn, SynopRlEnvResetFn, SynopRlEnvStepFn, SynopRlEnvStepInfo, SynopRlGrpoConfig,
-    SynopRlOpdConfig, SynopRlOpdLossSummary, SynopRlPolicyLossSummary, SynopRlPpoConfig,
-    SynopRlPreferenceLossSummary, SynopRlReplayTransitionInfo, SynopRlRewardConfig,
-    SynopRlRewardSampleFn, SynopRlRolloutSampleFn, SynopRlSacAlphaSummary, SynopRlSampleVecFn,
-    SynopRlSftConfig, SynopRlStepSummary, SynopRlWeightSyncReceipt, SynopRlooEstimatorHandle,
-    SynopSftTrainerHandle, SynopSyncVecEnvHandle, SynopUniformReplayBufferHandle,
+    SynopDpoTrainerHandle, SynopFqlConfig, SynopFqlResult, SynopGaeEstimatorHandle,
+    SynopGrpoGuardConfig, SynopGrpoGuardResult, SynopGrpoNormalizerHandle,
+    SynopGrpoTrainerHandle, SynopMeanFlowResult, SynopNoOpWeightSyncHandle, SynopOpdTrainerHandle,
+    SynopPpoTrainerHandle, SynopPrioritizedReplayBufferHandle, SynopReinFlowConfig,
+    SynopReinFlowResult, SynopReplayBatchHandle, SynopRewardTrainerHandle, SynopRlAlignmentSpan,
+    SynopRlApplyStepFn, SynopRlCalibratedLossResult, SynopRlCatalog, SynopRlDiffusionDpoSummary,
+    SynopRlDpoConfig, SynopRlDropFn, SynopRlEnvResetFn, SynopRlEnvStepFn, SynopRlEnvStepInfo,
+    SynopRlGrpoConfig, SynopRlOpdConfig, SynopRlOpdLossSummary, SynopRlPolicyLossSummary,
+    SynopRlPpoConfig, SynopRlPreferenceLossSummary, SynopRlReplayTransitionInfo,
+    SynopRlRewardConfig, SynopRlRewardSampleFn, SynopRlRolloutSampleFn, SynopRlSacAlphaSummary,
+    SynopRlSampleVecFn, SynopRlSftConfig, SynopRlStepSummary, SynopRlWeightSyncReceipt,
+    SynopRlooEstimatorHandle, SynopSftTrainerHandle, SynopShortcutScfmResult,
+    SynopSyncVecEnvHandle, SynopUniformReplayBufferHandle,
 };
 
 pub use core_losses::{
@@ -117,6 +120,11 @@ pub use calibrated_masked::{
 };
 
 pub use depth_distill::synop_distill_depth_step;
+
+pub use multimodal_training::{
+    synop_fql_step, synop_grpo_guard_regulated_ratio, synop_mean_flow_step,
+    synop_negative_wer_reward, synop_reinflow_step_loss, synop_shortcut_scfm_step,
+};
 
 pub(crate) use types::{map_rl_err, parse_kl_kind};
 

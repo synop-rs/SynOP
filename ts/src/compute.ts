@@ -3,6 +3,7 @@ import {
   type ComputeDispatchInfo,
   type ComputeKernelCatalog,
   type NativeGeneratorHandle,
+  type TdtGreedyDecodeResult,
 } from "./native.js";
 import type {
   EligibilityTraceUpdateResult,
@@ -23,6 +24,7 @@ export type {
   Msa2WindowKlLossResult,
   NumericStatusInfo,
   SampleGumbelMaxResult,
+  TdtGreedyDecodeResult,
 };
 
 export interface FlashAttnDispatchOutput {
@@ -86,6 +88,16 @@ export interface GroupInt4PackedOutput {
 export interface GatedDeltaProductOutput {
   out: Tensor;
   state: Tensor;
+}
+
+export interface SparseAttnOutput {
+  out: Tensor;
+  activeDensity: number;
+}
+
+export interface FastDctActionEncodeOutput {
+  tokens: Tensor;
+  coeffs: Tensor;
 }
 
 export type GgufQuantSchemeName = "q4_0" | "q8_0" | "q4_k" | "q6_k";
@@ -3014,4 +3026,120 @@ export function adaptiveDeltaStateUpdate(
       unwrapNativeTensor(baseAlphaRaw),
     ),
   );
+}
+
+// ============================================================================
+// Multimodal Frontier: Radial/SVG2/Sage Attention, TDT ASR, FAST DCT Action Codec
+// ============================================================================
+
+export function radialSpatiotemporalAttn(
+  q: Tensor,
+  k: Tensor,
+  v: Tensor,
+  frames: number,
+  spatialTokens: number,
+  baseBandWidth: number,
+  causalTemporal = false,
+): SparseAttnOutput {
+  const res = native.computeRadialSpatiotemporalAttn(
+    unwrapNativeTensor(q),
+    unwrapNativeTensor(k),
+    unwrapNativeTensor(v),
+    frames,
+    spatialTokens,
+    baseBandWidth,
+    causalTemporal,
+  );
+  return {
+    out: wrapNativeTensor(res.out),
+    activeDensity: res.activeDensity,
+  };
+}
+
+export function svg2SemanticBlockSparseAttn(
+  q: Tensor,
+  k: Tensor,
+  v: Tensor,
+  numClusters: number,
+  topKClusters: number,
+  kmeansIters = 4,
+  causal = false,
+): SparseAttnOutput {
+  const res = native.computeSvg2SemanticBlockSparseAttn(
+    unwrapNativeTensor(q),
+    unwrapNativeTensor(k),
+    unwrapNativeTensor(v),
+    numClusters,
+    topKClusters,
+    kmeansIters,
+    causal,
+  );
+  return {
+    out: wrapNativeTensor(res.out),
+    activeDensity: res.activeDensity,
+  };
+}
+
+export function sageSmoothQuantAttn(
+  q: Tensor,
+  k: Tensor,
+  v: Tensor,
+  blockSize = 64,
+  causal = false,
+): Tensor {
+  return wrapNativeTensor(
+    native.computeSageSmoothQuantAttn(
+      unwrapNativeTensor(q),
+      unwrapNativeTensor(k),
+      unwrapNativeTensor(v),
+      blockSize,
+      causal,
+    ),
+  );
+}
+
+export function tdtTransducerForwardLoss(
+  tokenLogits: Tensor,
+  durationLogits: Tensor,
+  targets: readonly (readonly number[])[],
+  inputLengths: readonly number[],
+  durations: readonly number[],
+  blankId = 0,
+): number {
+  return native.computeTdtTransducerForwardLoss(
+    unwrapNativeTensor(tokenLogits),
+    unwrapNativeTensor(durationLogits),
+    targets.map((row) => [...row]),
+    [...inputLengths],
+    [...durations],
+    blankId,
+  );
+}
+
+export function tdtGreedyDecode(
+  tokenLogits: Tensor,
+  durationLogits: Tensor,
+  durations: readonly number[],
+  blankId = 0,
+  maxSymbolsPerStep = 10,
+): TdtGreedyDecodeResult {
+  return native.computeTdtGreedyDecode(
+    unwrapNativeTensor(tokenLogits),
+    unwrapNativeTensor(durationLogits),
+    [...durations],
+    blankId,
+    maxSymbolsPerStep,
+  );
+}
+
+export function fastDctActionEncode(actions: Tensor, scale = 10.0): FastDctActionEncodeOutput {
+  const res = native.computeFastDctActionEncode(unwrapNativeTensor(actions), scale);
+  return {
+    tokens: wrapNativeTensor(res.tokens),
+    coeffs: wrapNativeTensor(res.coeffs),
+  };
+}
+
+export function fastDctActionDecode(tokens: Tensor, scale = 10.0): Tensor {
+  return wrapNativeTensor(native.computeFastDctActionDecode(unwrapNativeTensor(tokens), scale));
 }

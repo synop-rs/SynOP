@@ -199,6 +199,22 @@ struct SsmScanOutput {
     Tensor h{};
 };
 
+struct SparseAttnDensityOutput {
+    Tensor output{};
+    float active_density{0.0f};
+};
+
+struct TdtGreedyDecodeOutput {
+    std::vector<uint32_t> tokens;
+    std::vector<size_t> timestamps;
+    size_t frames_skipped{0};
+};
+
+struct FastDctEncodeOutput {
+    Tensor tokens_i32{};
+    Tensor coeffs_f32{};
+};
+
 struct LifStepOutput {
     Tensor spikes{};
     Tensor v_next{};
@@ -2963,6 +2979,209 @@ static_assert(
         base_alpha_raw.raw_handle(),
         &raw
     );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+// ============================================================================
+// 10h. Multimodal Frontier Ops: Radial Attention, SVG2, SageAttention,
+//      TDT Transducer Loss/Decode & FAST DCT Action Codec
+// ============================================================================
+
+[[nodiscard]] inline Expected<SparseAttnDensityOutput> radial_spatiotemporal_attn(
+    const Tensor& q,
+    const Tensor& k,
+    const Tensor& v,
+    size_t frames,
+    size_t spatial_tokens,
+    size_t base_band_width,
+    bool causal_temporal = false
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    float density = 0.0f;
+    const SynopStatus st = synop_radial_spatiotemporal_attn(
+        q.raw_handle(),
+        k.raw_handle(),
+        v.raw_handle(),
+        frames,
+        spatial_tokens,
+        base_band_width,
+        static_cast<uint8_t>(causal_temporal ? 1u : 0u),
+        &raw,
+        &density
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return SparseAttnDensityOutput{Tensor(raw), density};
+}
+
+[[nodiscard]] inline Expected<SparseAttnDensityOutput> svg2_semantic_block_sparse_attn(
+    const Tensor& q,
+    const Tensor& k,
+    const Tensor& v,
+    size_t num_clusters,
+    size_t top_k_clusters,
+    size_t kmeans_iters = 4,
+    bool causal = false
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    float density = 0.0f;
+    const SynopStatus st = synop_svg2_semantic_block_sparse_attn(
+        q.raw_handle(),
+        k.raw_handle(),
+        v.raw_handle(),
+        num_clusters,
+        top_k_clusters,
+        kmeans_iters,
+        static_cast<uint8_t>(causal ? 1u : 0u),
+        &raw,
+        &density
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return SparseAttnDensityOutput{Tensor(raw), density};
+}
+
+[[nodiscard]] inline Expected<Tensor> sage_smooth_quant_attn(
+    const Tensor& q,
+    const Tensor& k,
+    const Tensor& v,
+    size_t block_size = 64,
+    bool causal = false
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_sage_smooth_quant_attn(
+        q.raw_handle(),
+        k.raw_handle(),
+        v.raw_handle(),
+        block_size,
+        static_cast<uint8_t>(causal ? 1u : 0u),
+        &raw
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return Tensor(raw);
+}
+
+[[nodiscard]] inline Expected<float> tdt_transducer_forward_loss(
+    const Tensor& token_logits,
+    const Tensor& duration_logits,
+    std::span<const uint32_t> targets_flat,
+    std::span<const size_t> target_lengths,
+    std::span<const size_t> input_lengths,
+    std::span<const size_t> durations,
+    uint32_t blank_id = 0
+) noexcept {
+    if (target_lengths.size() != input_lengths.size()) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "tdt_transducer_forward_loss: target_lengths and input_lengths batch mismatch"
+        );
+    }
+    float loss = 0.0f;
+    const SynopStatus st = synop_tdt_transducer_forward_loss(
+        token_logits.raw_handle(),
+        duration_logits.raw_handle(),
+        targets_flat.empty() ? nullptr : targets_flat.data(),
+        targets_flat.size(),
+        target_lengths.data(),
+        input_lengths.data(),
+        target_lengths.size(),
+        durations.data(),
+        durations.size(),
+        blank_id,
+        &loss
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return loss;
+}
+
+[[nodiscard]] inline Expected<TdtGreedyDecodeOutput> tdt_greedy_decode(
+    const Tensor& token_logits,
+    const Tensor& duration_logits,
+    std::span<const size_t> durations,
+    uint32_t blank_id = 0,
+    size_t max_symbols_per_step = 4
+) {
+    auto shp = token_logits.shape();
+    if (!shp) {
+        return shp.error();
+    }
+    if (shp.value().size() != 2 || shp.value()[0] < 0) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "tdt_greedy_decode expects 2D [T, V] token_logits"
+        );
+    }
+    const size_t t_len = static_cast<size_t>(shp.value()[0]);
+    if (max_symbols_per_step == 0) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "tdt_greedy_decode requires max_symbols_per_step >= 1"
+        );
+    }
+    if (t_len > static_cast<size_t>(-1) / max_symbols_per_step) {
+        return ErrorInfo::make(
+            SYNOP_ERR_INVALID_ARG,
+            "tdt_greedy_decode capacity overflow"
+        );
+    }
+    const size_t cap = t_len * max_symbols_per_step;
+    TdtGreedyDecodeOutput out{};
+    out.tokens.resize(cap, 0u);
+    out.timestamps.resize(cap, 0u);
+    size_t out_len = 0;
+    size_t frames_skipped = 0;
+    const SynopStatus st = synop_tdt_greedy_decode(
+        token_logits.raw_handle(),
+        duration_logits.raw_handle(),
+        durations.data(),
+        durations.size(),
+        blank_id,
+        max_symbols_per_step,
+        cap == 0 ? nullptr : out.tokens.data(),
+        cap == 0 ? nullptr : out.timestamps.data(),
+        cap,
+        &out_len,
+        &frames_skipped
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    out.tokens.resize(out_len);
+    out.timestamps.resize(out_len);
+    out.frames_skipped = frames_skipped;
+    return out;
+}
+
+[[nodiscard]] inline Expected<FastDctEncodeOutput> fast_dct_action_encode(
+    const Tensor& actions,
+    float scale = 10.0f
+) noexcept {
+    SynopTensorHandle* raw_tok = nullptr;
+    SynopTensorHandle* raw_coeff = nullptr;
+    const SynopStatus st = synop_fast_dct_action_encode(
+        actions.raw_handle(), scale, &raw_tok, &raw_coeff
+    );
+    if (st != SYNOP_OK) {
+        return ErrorInfo::from_last_error(st);
+    }
+    return FastDctEncodeOutput{Tensor(raw_tok), Tensor(raw_coeff)};
+}
+
+[[nodiscard]] inline Expected<Tensor> fast_dct_action_decode(
+    const Tensor& tokens,
+    float scale = 10.0f
+) noexcept {
+    SynopTensorHandle* raw = nullptr;
+    const SynopStatus st = synop_fast_dct_action_decode(tokens.raw_handle(), scale, &raw);
     if (st != SYNOP_OK) {
         return ErrorInfo::from_last_error(st);
     }

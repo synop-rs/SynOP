@@ -65,7 +65,7 @@
     {
       "slug": "05-universal-rl-and-post-training",
       "title": "05. 通用强化学习与后训练",
-      "desc": "20 个实时回调桥接 RL 与蒸馏训练器，覆盖 LLM、扩散、视频、音频 LM 与经典控制"
+      "desc": "31 个实时 RL 与后训练训练器（15 RL、11 蒸馏、4 对齐、1 SFT），覆盖 LLM、扩散、视频、ASR 与物理 AI"
     },
     {
       "slug": "06-deep-diagnostics-suite",

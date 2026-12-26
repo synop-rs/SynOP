@@ -1,6 +1,6 @@
 # C++20 및 C99 통합 가이드
 
-네이티브 엔진·임베디드·고성능 서버 환경에서는 `crates/synop-ffi`가 제공하는 **순수 ISO C99 ABI(1,842개 심볼 · 185개 크기 고정 POD)** 헤더와 **헤더 온리 C++20 RAII 래퍼** (`cpp/include/synop/*.hpp`)를 사용합니다.
+네이티브 엔진·임베디드·고성능 서버 환경에서는 `crates/synop-ffi`가 제공하는 **순수 ISO C99 ABI(1,857개 심볼 · 193개 크기 고정 POD)** 헤더와 **헤더 온리 C++20 RAII 래퍼** (`cpp/include/synop/*.hpp`)를 사용합니다.
 
 ---
 
@@ -10,7 +10,7 @@
 | :--- | :--- |
 | **외부 C/C++ 라이브러리** | **0개** (`cpp/CMakeLists.txt`는 `libsynop_ffi`와 표준 수학 라이브러리 `-lm`만 링크 — Boost/Eigen/Protobuf/msvcp140 불필요) |
 | **엄격 표준 준수** | C99 헤더는 `gcc -std=c99 -Wall -Wextra -Werror -pedantic`, C++20 래퍼는 `g++ -std=c++20 -Wall -Wextra -Werror -fno-exceptions -fno-rtti` 통과 |
-| **4계층 POD 크기 잠금** | 185개 POD 구조체가 `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)`로 컴파일 타임 고정 (예: `SynopServeCalibrationMetrics` 56B, `SynopRlCalibratedLossResult` 80B, `SynopDepthDistillationResult` 56B) |
+| **4계층 POD 크기 잠금** | 193개 POD 구조체가 `SYNOP_STATIC_ASSERT(sizeof(T) == N, ...)`로 컴파일 타임 고정 (예: `SynopServeCalibrationMetrics` 56B, `SynopDepthDistillationResult` 56B, `SynopMeanFlowResult` 64B, `SynopShortcutScfmResult` 48B, `SynopReinFlowResult` 64B, `SynopFqlResult` 64B) |
 | **UE5 매크로 오염 내성** | `unreal/Plugins/SynOP/` 헤더가 Unreal/Windows 매크로 15종(`check`, `verify`, `min`, `max` 등) 사전 정의 상태에서 무충돌 컴파일 |
 
 ---
@@ -47,6 +47,7 @@ C++20 래퍼는 예외나 RTTI를 사용하지 않고 `synop::Expected<T>`(`cpp/
 | **NAVER DLoop · `PerLoop`/`LastLoop` KV** | `synop_nn_dloop_stage_confidence`, `synop_serve_recurrent_kv_effective_slots` | `synop::nn::dloop_stage_confidence` (`DLoopConfidenceMetric`), `synop::serve::recurrent_kv_effective_slots` (`RecurrentKvCacheMode`) |
 | **보정 의사결정 · 에스컬레이션** | `synop_serve_fit_temperature_newton`, `synop_serve_score_decision_candidates`, `synop_serve_compute_calibration_metrics`, `synop_serve_evaluate_escalation_gate` | `synop::serve::{fit_temperature_newton, score_decision_candidates, compute_calibration_metrics, evaluate_escalation_gate}` |
 | **RLCD · 탄력적 깊이 증류** | `synop_rl_calibrated_decision_loss`, `synop_rl_rlcd_reward`, `synop_rl_ppo_clip_loss_masked`, `synop_distill_depth_step` | `synop::rl::{calibrated_decision_loss, rlcd_reward, ppo_clip_loss_masked, depth_distillation_step}` |
+| **6대 멀티모달 · 루프 디퓨전 · ASR · 피지컬 AI (15심볼 · 8 POD)** | `synop_radial_spatiotemporal_attn`, `synop_svg2_semantic_block_sparse_attn`, `synop_sage_smooth_quant_attn`, `synop_tdt_transducer_forward_loss`, `synop_tdt_greedy_decode`, `synop_fast_dct_action_encode`, `synop_fast_dct_action_decode`, `synop_rtc_blend_prefix_inpaint`, `synop_latent_cycle_shift_frames`, `synop_mean_flow_step`, `synop_shortcut_scfm_step`, `synop_grpo_guard_regulated_ratio`, `synop_negative_wer_reward`, `synop_reinflow_step_loss`, `synop_fql_step` | `synop::compute::{radial_spatiotemporal_attn, svg2_semantic_block_sparse_attn, sage_smooth_quant_attn, tdt_transducer_forward_loss, tdt_greedy_decode, fast_dct_action_encode, fast_dct_action_decode}`, `synop::nn::{rtc_blend_prefix_inpaint, latent_cycle_shift_frames}`, `synop::rl::{mean_flow_step, shortcut_scfm_step, grpo_guard_regulated_ratio, negative_wer_reward, reinflow_step_loss, fql_step}` |
 | **중앙 허브 트랜스파일러** | `synop_translate_supported_dialects_json`, `synop_translate_symbol_through_hub_json`, `synop_translate_weave_all_json` (20개 심볼) | `synop::translate::{supported_dialects_json, symbol_through_hub_json, weave_all_json, OwnedCString}` |
 
 ---
@@ -164,5 +165,6 @@ int main() {
 - [Unreal Engine 5 통합 가이드](unreal-engine.html)
 - [Go 1.22+ (cgo) 통합 가이드](go.html)
 - [08 — 다중 언어 네이티브 연동 및 게임·모바일 엔진](../../guides/08-polyglot-interop-and-engines.html)
+- [멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI 핵심 개념](../../concepts/multimodal-looped-diffusion-and-physical-ai.html)
 - [오류 코드와 문제 해결 사전](../../operations/error-codes-and-troubleshooting.html)
 - [보안과 C99 ABI 경계 체크리스트](../../operations/security-and-abi-checklist.html)

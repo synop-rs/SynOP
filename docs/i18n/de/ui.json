@@ -65,7 +65,7 @@
     {
       "slug": "05-universal-rl-and-post-training",
       "title": "05. Universelles RL & Post-Training",
-      "desc": "20 Live-RL-/Destillations-Trainer mit Callback-Brücke für LLM, Diffusion, Video, Audio-LM & Control"
+      "desc": "31 Live-Post-Training- & RL-Trainer (15 RL, 11 Distill, 4 Alignment, 1 SFT) für LLM, Diffusion, Video, ASR & Physical AI"
     },
     {
       "slug": "06-deep-diagnostics-suite",

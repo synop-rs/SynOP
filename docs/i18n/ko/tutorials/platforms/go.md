@@ -1,6 +1,6 @@
 # Go 1.22+ (cgo) 통합 가이드
 
-`github.com/synop-rs/SynOP/go` (`go/synop`)는 Go 1.22+ 표준 라이브러리와 `cgo`만으로 SynOP의 순수 ISO C99 ABI(`libsynop_ffi`, `cpp/include/synop/synop_c*.h` + `generated/include/synop_abi.h`)를 직접 호출하는 프로덕션 바인딩입니다. **187개 Go API 심볼**로 **101개 검증된 C99 FFI 심볼**을 감싸며 외부 Go 모듈 의존성이 전혀 없습니다.
+`github.com/synop-rs/SynOP/go` (`go/synop`)는 Go 1.22+ 표준 라이브러리와 `cgo`만으로 SynOP의 순수 ISO C99 ABI(`libsynop_ffi`, `cpp/include/synop/synop_c*.h` + `generated/include/synop_abi.h`)를 직접 호출하는 프로덕션 바인딩입니다. **220개 Go API 심볼**로 **116개 검증된 C99 FFI 심볼**을 감싸며 외부 Go 모듈 의존성이 전혀 없습니다.
 
 ---
 
@@ -61,7 +61,7 @@ if _, err := synop.NewFiniteTensorFromFloat32([]float32{float32(math.NaN())}, []
 
 ---
 
-## 5. 최신 핵심 API 요약표 (`package synop`, 101개 C99 FFI 심볼)
+## 5. 최신 핵심 API 요약표 (`package synop`, 116개 C99 FFI 심볼)
 
 | 영역 | 주요 Go API (`go/synop/*.go`) | 비고 |
 | :--- | :--- | :--- |
@@ -71,6 +71,7 @@ if _, err := synop.NewFiniteTensorFromFloat32([]float32{float32(math.NaN())}, []
 | **NAVER DLoop · `PerLoop`/`LastLoop` KV** (`serve.go`) | `DLoopStageConfidence` (`DLoopSumLogProb`, `DLoopMeanLogProb`, `DLoopProductProb`), `RecurrentKvEffectiveSlots` (`RecurrentKvPerLoop`, `RecurrentKvLastLoop`), `DecodeGraphBucketRunner` | 추측 신뢰도 게이팅 및 1-슬롯 `LastLoop` KV 정책 |
 | **보정 의사결정 · 에스컬레이션** (`serve.go`) | `FitTemperatureNewton`, `ScoreDecisionCandidates`, `ComputeCalibrationMetrics`, `EvaluateEscalationGate` | Newton-Raphson 온도 보정, ECE/MCE/Brier/NLL, System-1/2 게이트 |
 | **RLCD · 탄력적 깊이 증류 · RL** (`rl.go`) | `CalibratedDecisionLoss`, `RlcdReward`, `GrpoAdvantages`, `PpoClipLossMasked`, `CispoLossMasked`, `GspoLossMasked`, `DpoLoss`, `DepthDistillationStep`, `DepthDistillationConfig` (`DepthDistillLadder`/`DepthDistillTopTeacher`) | 56B `SynopDepthDistillationResult` · 80B `SynopRlCalibratedLossResult` |
+| **6대 멀티모달 · 루프 디퓨전 · ASR · 피지컬 AI** (`multimodal_frontier.go`) | `RadialSpatiotemporalAttn`, `Svg2SemanticBlockSparseAttn`, `SageSmoothQuantAttn`, `TdtTransducerForwardLoss`, `TdtGreedyDecode`, `FastDctActionEncode`, `FastDctActionDecode`, `RtcBlendPrefixInpaint`, `LatentCycleShiftFrames`, `MeanFlowStep`, `ShortcutScfmStep`, `GrpoGuardRegulatedRatio`, `NegativeWerReward`, `ReinFlowStepLoss`, `FqlStep` | 15개 신규 C99 FFI 심볼 + 8종 POD 완전 래핑 (`runtime.LockOSThread()` TLS 고정) |
 | **중앙 허브 트랜스파일러** (`translate.go`) | `SupportedDialectsJSON`, `SupportedHFFamiliesJSON`, `IngestHFConfig`, `PurifyAndVerify`, `TranspileIR`, `TranspileHFConfig`, `WeaveAll`, `BuildWeightPlan`, `Transpose2DF32`, `SplitFusedQKVF32`, `VerifyEquivalenceF32`, `CertifyModelHub`, `SymbolThroughHubJSON`, `KwargThroughHubJSON` | 20개 C99 심볼 100% 패리티 |
 
 ---
@@ -219,5 +220,6 @@ func main() {
 - [08 — 다중 언어 네이티브 연동 및 게임·모바일 엔진](../../guides/08-polyglot-interop-and-engines.html)
 - [보정 의사결정과 RLCD 핵심 개념](../../concepts/calibrated-decisions-and-rlcd.html)
 - [루프 모델과 DLoop 가속 핵심 개념](../../concepts/looped-models-and-dloop-acceleration.html)
+- [멀티모달 · 루프 디퓨전 · Intern-S2-Mobius 및 피지컬 AI 핵심 개념](../../concepts/multimodal-looped-diffusion-and-physical-ai.html)
 - [오류 코드와 문제 해결 사전](../../operations/error-codes-and-troubleshooting.html)
 - [보안과 C99 ABI 경계 체크리스트](../../operations/security-and-abi-checklist.html)

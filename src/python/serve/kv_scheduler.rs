@@ -222,7 +222,7 @@ impl PyGrammarBitmaskFsm {
  /// Builds a single-state vocabulary-allowlist bitmask FSM for constrained decoding.
     #[staticmethod]
     fn from_allowed_tokens(vocab_size: u32, allowed_tokens: Vec<u32>) -> PyResult<Self> {
-        let words_per_state = ((vocab_size as usize) + 63) / 64;
+        let words_per_state = (vocab_size as usize).div_ceil(64);
         let mut mask_words = vec![0u64; words_per_state.max(1)];
         let mut trans: Vec<(u32, u32)> = Vec::new();
         for tok in allowed_tokens {
