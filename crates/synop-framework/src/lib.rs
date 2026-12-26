@@ -26,3 +26,10 @@ pub use crate::core::{
     GradAccumController, HistoryCallback, InMemoryCheckpointStore, MetricMap, StepSummary,
     TrainConfig, TrainEvent, TrainRunSummary,
 };
+pub use crate::rl::calibrated_decision::{
+    calibrated_decision_loss, evaluate_calibrated_batch, evaluate_calibrated_soft_batch,
+    rlcd_reward_from_outcome, tree_factorized_calibrated_loss,
+    tree_factorized_calibrated_soft_loss, tree_path_calibrated_step, BatchCalibrationStats,
+    CalibratedDecisionLossOutput, CalibratedDecisionObjective, CalibratedDecisionStepOutput,
+    DecisionTarget, ProperScoringRule, TreeListwiseMarginLoss,
+};

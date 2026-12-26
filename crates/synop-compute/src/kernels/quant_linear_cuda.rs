@@ -43,11 +43,16 @@ pub fn cuda_quantized_linear_gguf(
         None => (out.buffer(), 0u64, 0u64),
     };
 
-    let entry = match fmt {
-        GgufQuantFormat::Q4_0 => "synop_gguf_q4_0_linear",
-        GgufQuantFormat::Q8_0 => "synop_gguf_q8_0_linear",
-        GgufQuantFormat::Q4_K => "synop_gguf_q4_k_linear",
-        GgufQuantFormat::Q6_K => "synop_gguf_q6_k_linear",
+    let use_tile8 = m_rows >= 4;
+    let entry = match (fmt, use_tile8) {
+        (GgufQuantFormat::Q4_0, false) => "synop_gguf_q4_0_linear",
+        (GgufQuantFormat::Q8_0, false) => "synop_gguf_q8_0_linear",
+        (GgufQuantFormat::Q4_K, false) => "synop_gguf_q4_k_linear",
+        (GgufQuantFormat::Q6_K, false) => "synop_gguf_q6_k_linear",
+        (GgufQuantFormat::Q4_0, true) => "synop_gguf_q4_0_linear_tile8",
+        (GgufQuantFormat::Q8_0, true) => "synop_gguf_q8_0_linear_tile8",
+        (GgufQuantFormat::Q4_K, true) => "synop_gguf_q4_k_linear_tile8",
+        (GgufQuantFormat::Q6_K, true) => "synop_gguf_q6_k_linear_tile8",
     };
     let kern = compile_quant_linear_fn(ctx, entry)?;
     let bufs: [&dyn DeviceBuffer; 4] = [raw_blocks_u8.buffer(), x.buffer(), bias_buf, out.buffer()];
@@ -59,8 +64,13 @@ pub fn cuda_quantized_linear_gguf(
         has_bias,
         bias_dc,
     ];
+    let grid_y = if use_tile8 {
+        m_rows.div_ceil(8) as u32
+    } else {
+        m_rows as u32
+    };
     let grid = LaunchGrid {
-        grid: [out_features.div_ceil(4) as u32, m_rows as u32, 1],
+        grid: [out_features.div_ceil(4) as u32, grid_y, 1],
         block: [128, 1, 1],
         shared_mem_bytes: 0,
         cluster_dims: [1, 1, 1],
@@ -98,7 +108,13 @@ pub fn cuda_quantized_linear_group_int4(
         None => (out.buffer(), 0u64, 0u64),
     };
 
-    let kern = compile_quant_linear_fn(ctx, "synop_group_int4_linear")?;
+    let use_tile8 = m_rows >= 4;
+    let entry = if use_tile8 {
+        "synop_group_int4_linear_tile8"
+    } else {
+        "synop_group_int4_linear"
+    };
+    let kern = compile_quant_linear_fn(ctx, entry)?;
     let bufs: [&dyn DeviceBuffer; 6] = [
         qweight_u32.buffer(),
         scales.buffer(),
@@ -118,8 +134,13 @@ pub fn cuda_quantized_linear_group_int4(
         has_bias,
         bias_dc,
     ];
+    let grid_y = if use_tile8 {
+        m_rows.div_ceil(8) as u32
+    } else {
+        m_rows as u32
+    };
     let grid = LaunchGrid {
-        grid: [out_features.div_ceil(4) as u32, m_rows as u32, 1],
+        grid: [out_features.div_ceil(4) as u32, grid_y, 1],
         block: [128, 1, 1],
         shared_mem_bytes: 0,
         cluster_dims: [1, 1, 1],

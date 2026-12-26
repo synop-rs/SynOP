@@ -23,7 +23,12 @@ fn compile_fused_decode_fn(
 /// Dispatches FP8 scaled linear on CUDA:
 /// - `M >= 16`, `N % 16 == 0`, `K % 16 == 0` on SM89+ with cuBLASLt:
 ///   Zero-host-sync GPU absmax + FP8 quantize -> `cuBLASLt` FP8 Tensor Core GEMM -> fused epilogue.
-/// - `M < 16` (decode) or unaligned / pre-SM89:
+/// - `K % 16 == 0`, `x.dtype()` in `{F32, BF16}`, 16-byte aligned pointers:
+///   - `M == 1`: 16-byte vectorized (`uint4` weights + `4x float4` / `2x uint4` activations)
+///     `synop_fp8_warp_gemv_vec16`
+///   - `M >= 2`: register-tiled `TILE_M = 4` `synop_fp8_warp_gemv_vec16_tile4` reusing
+///     dequantized FP8 weights across up to 4 activation rows
+/// - Fallback (`K % 16 != 0`, `F16`, or unaligned):
 ///   Warp-cooperative `synop_fp8_warp_gemv` with 4-byte vectorized loads & zero dequant buffer.
 #[allow(clippy::too_many_arguments)]
 pub fn cuda_fp8_scaled_linear(
@@ -135,8 +140,27 @@ pub fn cuda_fp8_scaled_linear(
         return Ok(());
     }
 
-    // Fast warp-cooperative FP8 GEMV / small-batch GEMM path
-    let kern = compile_fused_decode_fn(ctx, "synop_fp8_warp_gemv")?;
+    // Fast warp-cooperative FP8 GEMV / small-batch GEMM path:
+    // - 16-byte vectorized (`uint4` weights + `4x float4` F32 / `2x uint4` BF16 activations)
+    //   when `k_dim % 16 == 0`, `x` is F32 or BF16, and both buffers are 16-byte aligned.
+    //   - `m_rows == 1`: single-row `synop_fp8_warp_gemv_vec16`
+    //   - `m_rows >= 2`: `TILE_M = 4` register-tiled `synop_fp8_warp_gemv_vec16_tile4`
+    // - Fallback (`k_dim % 16 != 0`, `F16`, or unaligned): `synop_fp8_warp_gemv`
+    let use_vec16 = k_dim % 16 == 0
+        && matches!(x.dtype(), ScalarDType::F32 | ScalarDType::BF16)
+        && x.storage_offset() == 0
+        && w_fp8.storage_offset() == 0
+        && ((x.buffer().raw_ptr() as usize) & 15) == 0
+        && ((w_fp8.buffer().raw_ptr() as usize) & 15) == 0;
+    let use_tile4 = use_vec16 && m_rows >= 2;
+    let entry = if use_tile4 {
+        "synop_fp8_warp_gemv_vec16_tile4"
+    } else if use_vec16 {
+        "synop_fp8_warp_gemv_vec16"
+    } else {
+        "synop_fp8_warp_gemv"
+    };
+    let kern = compile_fused_decode_fn(ctx, entry)?;
     let bufs: [&dyn DeviceBuffer; 5] = [
         x.buffer(),
         w_fp8.buffer(),
@@ -154,8 +178,13 @@ pub fn cuda_fp8_scaled_linear(
         has_bias,
         bias_dc,
     ];
+    let grid_y = if use_tile4 {
+        m_rows.div_ceil(4) as u32
+    } else {
+        m_rows as u32
+    };
     let grid = LaunchGrid {
-        grid: [n_cols.div_ceil(4) as u32, m_rows as u32, 1],
+        grid: [n_cols.div_ceil(4) as u32, grid_y, 1],
         block: [128, 1, 1],
         shared_mem_bytes: 0,
         cluster_dims: [1, 1, 1],

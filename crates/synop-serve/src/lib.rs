@@ -50,6 +50,13 @@ pub use crate::core::state_and_online::{
     PagedStatePool, RecurrentStateKind, StateSlotHandle, StateSnapshotToken,
 };
 pub use crate::exec::compiled_step::{CompiledServingRunner, ServingPdCoordinator};
+pub use crate::exec::decision::{
+    compute_calibration_metrics, evaluate_from_candidate_log_scores, BinaryDecision,
+    CalibrationMetrics, CandidateScoreVector, CandidateSuffixTrie, ChoiceDecision,
+    DecisionEvalReport, DecisionGateTelemetry, DecisionGateTelemetrySnapshot, DecisionOutput,
+    DecisionPrimitive, DecisionRuntime, EscalationDecision, EscalationPolicy, EscalationReason,
+    OrdinalScoreDecision, TemperatureScaler, TrieNode,
+};
 pub use crate::exec::disagg::{
     CoalescedPageRun, DisaggConfig, DisaggError, DisaggRole, DisaggregatedKvTransferPort,
     IDisaggregatedKvTransfer, InFlightKvTransfer, InProcessKvTransferBackend,

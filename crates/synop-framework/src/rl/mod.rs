@@ -8,6 +8,7 @@
 //! - `synop_math`: General mathematical transforms (`symlog`, `symexp`, `sigmoid_f64`, `log_sigmoid_f64`)
 
 pub mod advantage;
+pub mod calibrated_decision;
 pub mod losses;
 pub mod space;
 pub mod spi;
@@ -16,6 +17,13 @@ pub mod trainers;
 pub use advantage::{
     monte_carlo_returns, n_step_td_targets, GaeEstimator, GaeOutput, GrpoGroupNormalizer,
     RlooEstimator,
+};
+pub use calibrated_decision::{
+    calibrated_decision_loss, evaluate_calibrated_batch, evaluate_calibrated_soft_batch,
+    rlcd_reward_from_outcome, tree_factorized_calibrated_loss,
+    tree_factorized_calibrated_soft_loss, tree_path_calibrated_step, BatchCalibrationStats,
+    CalibratedDecisionLossOutput, CalibratedDecisionObjective, CalibratedDecisionStepOutput,
+    DecisionTarget, ProperScoringRule, TreeListwiseMarginLoss,
 };
 pub use losses::{
     cispo_loss_masked, cql_conservative_penalty, ddpo_flow_grpo_loss, double_dqn_huber_loss,

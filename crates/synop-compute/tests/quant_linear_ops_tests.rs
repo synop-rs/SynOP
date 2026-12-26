@@ -600,11 +600,18 @@ fn test_fused_residual_rmsnorm_and_fused_silu_mul() {
         "synop_gguf_q4_k_linear",
         "synop_gguf_q6_k_linear",
         "synop_group_int4_linear",
+        "synop_gguf_q4_0_linear_tile8",
+        "synop_gguf_q8_0_linear_tile8",
+        "synop_gguf_q4_k_linear_tile8",
+        "synop_gguf_q6_k_linear_tile8",
+        "synop_group_int4_linear_tile8",
     ] {
         assert!(QUANT_LINEAR_CUDA_SRC.contains(entry), "missing {entry}");
     }
     for entry in [
         "synop_fp8_warp_gemv",
+        "synop_fp8_warp_gemv_vec16",
+        "synop_fp8_warp_gemv_vec16_tile4",
         "synop_fp8_zero_u32_one",
         "synop_fp8_reduce_absmax_typed",
         "synop_fp8_quantize_x_padded",
