@@ -331,7 +331,7 @@ mod diagnostics_callback_tests {
     #[test]
     fn detects_non_finite_metric_and_requests_stop_on_critical() {
         let cb = DiagnosticsCallback::new(DiagnosticsCallbackConfig {
-            model_name: "llama_rl".to_owned(),
+            model_name: "policy_rl".to_owned(),
             every_n_steps: 1,
             max_history: 16,
             spike_z_threshold: 3.0,
@@ -367,7 +367,7 @@ mod diagnostics_callback_tests {
             CallbackAction::StopTraining
         );
         assert!(cb.export_latest_json().unwrap().contains("metric_non_finite"));
-        assert!(cb.export_latest_markdown().unwrap().contains("llama_rl"));
+        assert!(cb.export_latest_markdown().unwrap().contains("policy_rl"));
         let html = cb.export_latest_html().unwrap();
         assert!(html.contains("<!DOCTYPE html>"));
         assert!(html.contains("metric_non_finite"));

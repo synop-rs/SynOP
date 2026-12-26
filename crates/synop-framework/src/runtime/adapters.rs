@@ -52,6 +52,13 @@ impl ReferencePolicy for CachedRefPolicy {
                         out.push(tok.old_log_probs.clone());
                     }
                 }
+                SamplePayload::Agentic(ag) => {
+                    if let Some(r) = &ag.ref_log_probs {
+                        out.push(r.clone());
+                    } else {
+                        out.push(ag.old_log_probs.clone());
+                    }
+                }
                 SamplePayload::Denoising(den) => {
                     if let Some(r) = &den.step_ref_log_probs {
                         out.push(r.clone());
@@ -74,6 +81,9 @@ impl ReferencePolicy for CachedRefPolicy {
                     }
                 }
                 SamplePayload::Control(tr) => out.push(vec![tr.log_prob]),
+                SamplePayload::ActionChunk(ac) => {
+                    out.push(vec![ac.ref_log_prob.unwrap_or(ac.log_prob)])
+                }
                 SamplePayload::WorldImagination(w) => out.push(w.log_probs.clone()),
             }
         }

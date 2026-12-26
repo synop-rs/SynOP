@@ -1,8 +1,7 @@
 //! Multi-Codebook Audio Language Model GRPO Trainer (`AudioLmGrpoTrainer`).
 //!
-//! Designed for Speech LLMs / Codec-LMs / Full-Duplex Omni models (e.g. Moshi,
-//! Qwen2.5-Omni, CosyVoice, GLM-4-Voice) combining text tokens + multi-layer RVQ
-//! semantic/acoustic codebooks, multi-axis audio rewards (ASR WER/CER, UTMOS,
+//! Designed for Speech LLMs / Codec-LMs / Full-Duplex Omni models combining text
+//! tokens + multi-layer RVQ semantic/acoustic codebooks, multi-axis audio rewards (ASR WER/CER, UTMOS,
 //! speaker similarity), and duplex audio-text alignment regularization.
 
 use std::sync::Arc;

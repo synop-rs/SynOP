@@ -60,6 +60,11 @@ pub use crate::exec::gov_and_transport::{
     AdmissionGovernanceController, InMemoryFrameTransport, ServingEngine, ServingTransportPort,
     TenantSlaPolicy, TokenStreamFrame, WeightHotSwapCoordinator, WeightSwapReceipt,
 };
+pub use crate::exec::model_binding::{
+    BranchDescriptor, CapabilityInvokeOutput, CapabilityInvokeRequest, CapabilityKind,
+    CapabilityMetadata, CoWBranchCoordinator, PolicySlotBinding, PolicySlotCoordinator,
+    ServingCapabilityProvider, UnifiedRuntimeHub,
+};
 pub use crate::exec::composable_kv::{
     AttentionExecutionMode, BlockSparseConfig, ComposableKvCache, ComposableKvStats,
     DuoHeadProfile, DuoLayerHeadSpec, FastKvTspConfig, KvCompressionCodec, KvPruningPolicy,

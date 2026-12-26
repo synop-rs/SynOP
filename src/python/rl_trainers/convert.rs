@@ -518,6 +518,36 @@ fn rollout_sample_to_py<'py>(py: Python<'py>, s: &RolloutSample) -> PyResult<Bou
             d.set_item("values", w.values.clone())?;
             d.set_item("log_probs", w.log_probs.clone())?;
         }
+        SamplePayload::Agentic(ag) => {
+            d.set_item("kind", "agentic")?;
+            d.set_item("prompt_ids", ag.prompt_ids.clone())?;
+            d.set_item("response_ids", ag.response_ids.clone())?;
+            d.set_item("old_log_probs", ag.old_log_probs.clone())?;
+            d.set_item("ref_log_probs", ag.ref_log_probs.clone())?;
+            d.set_item("values", ag.values.clone())?;
+            d.set_item("loss_mask", ag.loss_mask.clone())?;
+            d.set_item("turn_boundaries", ag.turn_boundaries.clone())?;
+            d.set_item("turn_rewards", ag.turn_rewards.clone())?;
+            d.set_item("agent_roles", ag.agent_roles.clone())?;
+            d.set_item("policy_generation", ag.policy_generation)?;
+            d.set_item("finish_reason", ag.finish_reason.clone())?;
+        }
+        SamplePayload::ActionChunk(ac) => {
+            d.set_item("kind", "action_chunk")?;
+            d.set_item("obs", ac.obs.clone())?;
+            d.set_item("action_chunk", ac.action_chunk.clone())?;
+            d.set_item("horizon", ac.horizon)?;
+            d.set_item("action_dim", ac.action_dim)?;
+            d.set_item("reward", ac.reward)?;
+            d.set_item("next_obs", ac.next_obs.clone())?;
+            d.set_item("terminated", ac.terminated)?;
+            d.set_item("truncated", ac.truncated)?;
+            d.set_item("log_prob", ac.log_prob)?;
+            d.set_item("ref_log_prob", ac.ref_log_prob)?;
+            d.set_item("value", ac.value)?;
+            d.set_item("safety_violations", ac.safety_violations)?;
+            d.set_item("is_imagined", ac.is_imagined)?;
+        }
     }
     Ok(d)
 }

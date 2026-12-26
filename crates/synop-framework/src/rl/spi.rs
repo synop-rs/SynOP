@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use crate::core::config::{FrameworkError, FrameworkResult, MetricMap};
 use crate::rl::space::{
-    Action, ActionSpace, EnvTransition, ObservationSpace, RolloutPrompt, RolloutSample,
-    WorldImaginationRollout,
+    Action, ActionChunkTransition, ActionSpace, EnvTransition, MultiAgentStep,
+    MultiAgentTransition, ObservationSpace, RolloutPrompt, RolloutSample, WorldImaginationRollout,
 };
 
 /// Result of scoring a single `RolloutSample` via a `RewardFn`.
@@ -651,6 +651,162 @@ pub trait WorldModelBackend: Send + Sync {
     fn weight_generation(&self) -> u64;
 }
 
+// ============================================================================
+// Multi-Agent RL (CTDE: MAPPO / IPPO / HAPPO) & Robotics Action-Chunking SPIs
+// ============================================================================
+
+/// Open SPI for Multi-Agent RL environments (decentralized per-agent observations
+/// paired with a centralized global state for CTDE critics).
+pub trait MultiAgentEnv: Send {
+    fn num_agents(&self) -> usize;
+    fn observation_space(&self, agent_idx: usize) -> ObservationSpace;
+    fn action_space(&self, agent_idx: usize) -> ActionSpace;
+    fn global_state_dim(&self) -> usize;
+    /// Resets the environment and returns `(obs_per_agent, global_state)`.
+    fn reset_multi(&mut self, seed: Option<u64>) -> FrameworkResult<(Vec<Vec<f32>>, Vec<f32>)>;
+    fn step_multi(&mut self, actions: &[Action]) -> FrameworkResult<MultiAgentStep>;
+}
+
+/// Open SPI for Centralized Training, Decentralized Execution (CTDE) Multi-Agent
+/// Actor-Critic networks (supporting both parameter-shared MAPPO via `update_batch`
+/// and heterogeneous per-agent updates via `update_agent`).
+pub trait MultiAgentActorCritic: Send + Sync {
+    /// Decentralized actor query returning `(action, log_prob)` from local observation only.
+    fn act(&mut self, agent_idx: usize, obs: &[f32]) -> FrameworkResult<(Action, f32)>;
+
+    /// Centralized critic value estimate `V_i(s_global)` conditioned on global state.
+    fn central_value(&self, global_state: &[f32], agent_idx: usize) -> FrameworkResult<f32>;
+
+    /// Joint policy/critic evaluation returning `(log_prob, central_value, entropy)`.
+    fn evaluate(
+        &self,
+        agent_idx: usize,
+        obs: &[f32],
+        global_state: &[f32],
+        action: &Action,
+    ) -> FrameworkResult<(f32, f32, f32)>;
+
+    /// Applies one joint batch update across multi-agent transitions, returning grad norm.
+    #[allow(clippy::too_many_arguments)]
+    fn update_batch(
+        &mut self,
+        transitions: &[MultiAgentTransition],
+        log_prob_grads: &[f32],
+        returns: &[f32],
+        vf_coef: f64,
+        learning_rate: f64,
+        max_grad_norm: Option<f64>,
+    ) -> FrameworkResult<f64>;
+
+    /// Applies one agent-scoped update; defaults to filtering `transitions` by `agent_idx`
+    /// and delegating to [`Self::update_batch`].
+    #[allow(clippy::too_many_arguments)]
+    fn update_agent(
+        &mut self,
+        agent_idx: usize,
+        transitions: &[MultiAgentTransition],
+        log_prob_grads: &[f32],
+        returns: &[f32],
+        vf_coef: f64,
+        learning_rate: f64,
+        max_grad_norm: Option<f64>,
+    ) -> FrameworkResult<f64> {
+        let mut filtered_t = Vec::new();
+        let mut filtered_g = Vec::new();
+        let mut filtered_r = Vec::new();
+        for ((t, &g), &r) in transitions
+            .iter()
+            .zip(log_prob_grads.iter())
+            .zip(returns.iter())
+        {
+            if t.agent_idx == agent_idx {
+                filtered_t.push(t.clone());
+                filtered_g.push(g);
+                filtered_r.push(r);
+            }
+        }
+        if filtered_t.is_empty() {
+            return Ok(0.0);
+        }
+        self.update_batch(
+            &filtered_t,
+            &filtered_g,
+            &filtered_r,
+            vf_coef,
+            learning_rate,
+            max_grad_norm,
+        )
+    }
+
+    fn weight_generation(&self) -> u64;
+
+    fn snapshot_params(&self) -> FrameworkResult<BTreeMap<String, Vec<f32>>> {
+        Ok(BTreeMap::new())
+    }
+}
+
+/// Open SPI for robotics / VLA action-chunking environments with joint limits and
+/// optional slew-rate (`max_action_delta`) constraints.
+pub trait ActionChunkEnv: Send {
+    fn obs_dim(&self) -> usize;
+    fn action_dim(&self) -> usize;
+    fn chunk_horizon(&self) -> usize;
+    /// Joint low/high bounds `(low, high)`, each of length `action_dim`.
+    fn action_bounds(&self) -> (Vec<f32>, Vec<f32>);
+    /// Optional per-step maximum joint delta (slew-rate safety bound).
+    fn max_action_delta(&self) -> Option<f32>;
+    fn reset_chunk(&mut self, seed: Option<u64>) -> FrameworkResult<Vec<f32>>;
+    fn step_chunk(&mut self, chunk: &[f32]) -> FrameworkResult<EnvStep>;
+}
+
+/// Open SPI for action-chunking continuous control / VLA policies.
+pub trait ActionChunkPolicy: Send + Sync {
+    /// Samples an action chunk flattened `[horizon * action_dim]`, returning
+    /// `(chunk, log_prob, ref_log_prob, value)`.
+    fn act_chunk(
+        &mut self,
+        obs: &[f32],
+        horizon: usize,
+        action_dim: usize,
+    ) -> FrameworkResult<(Vec<f32>, f32, Option<f32>, f32)>;
+
+    fn value(&self, obs: &[f32]) -> FrameworkResult<f32>;
+
+    /// Evaluates `(log_prob, ref_log_prob, value, entropy)` for `(obs, chunk)`.
+    fn evaluate_chunk(
+        &self,
+        obs: &[f32],
+        chunk: &[f32],
+    ) -> FrameworkResult<(f32, Option<f32>, f32, f32)>;
+
+    /// Applies one policy & critic optimization step over action-chunk transitions,
+    /// returning the post-clip gradient norm.
+    #[allow(clippy::too_many_arguments)]
+    fn update_chunk_policy(
+        &mut self,
+        transitions: &[ActionChunkTransition],
+        log_prob_grads: &[f32],
+        returns: &[f32],
+        vf_coef: f64,
+        learning_rate: f64,
+        max_grad_norm: Option<f64>,
+    ) -> FrameworkResult<f64>;
+
+    fn weight_generation(&self) -> u64;
+
+    fn snapshot_params(&self) -> FrameworkResult<BTreeMap<String, Vec<f32>>>;
+}
+
+/// Open SPI for Dyna / World-Action-Model (WAM) synthetic action-chunk rollouts.
+pub trait ChunkWorldImaginer: Send + Sync {
+    fn imagine_chunk_transitions(
+        &mut self,
+        start_obs: &[Vec<f32>],
+        horizon_steps: usize,
+        policy: &mut dyn ActionChunkPolicy,
+    ) -> FrameworkResult<Vec<ActionChunkTransition>>;
+}
+
 /// Closure-backed `RewardFn` for rapid custom verifier / heuristic / API integration.
 pub struct FnReward<F>
 where
@@ -682,5 +838,23 @@ where
 
     fn score(&self, samples: &[RolloutSample]) -> FrameworkResult<Vec<RewardOutcome>> {
         (self.func)(samples)
+    }
+}
+
+#[cfg(test)]
+mod spi_tests {
+    use super::*;
+
+    #[test]
+    fn multi_agent_and_robotics_spis_are_object_safe() {
+        fn _assert_object_safe(
+            _ma_env: Option<&dyn MultiAgentEnv>,
+            _ma_ac: Option<&dyn MultiAgentActorCritic>,
+            _chunk_env: Option<&dyn ActionChunkEnv>,
+            _chunk_pol: Option<&dyn ActionChunkPolicy>,
+            _imaginer: Option<&dyn ChunkWorldImaginer>,
+        ) {
+        }
+        _assert_object_safe(None, None, None, None, None);
     }
 }

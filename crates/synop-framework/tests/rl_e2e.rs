@@ -64,6 +64,14 @@ impl PolicyBackend for LinearLogProbPolicy {
                         .collect();
                     out.push(lps);
                 }
+                SamplePayload::Agentic(ag) => {
+                    let lps = ag
+                        .response_ids
+                        .iter()
+                        .map(|&tid| self.weights[(tid as usize) % self.weights.len()])
+                        .collect();
+                    out.push(lps);
+                }
                 SamplePayload::Denoising(den) => {
                     if !den.pred_velocity_or_eps.is_empty()
                         && den.step_log_probs.is_empty()
@@ -88,6 +96,7 @@ impl PolicyBackend for LinearLogProbPolicy {
                     }
                 }
                 SamplePayload::Control(tr) => out.push(vec![tr.log_prob + self.weights[0]]),
+                SamplePayload::ActionChunk(ac) => out.push(vec![ac.log_prob + self.weights[0]]),
                 SamplePayload::Video(v) => out.push(
                     v.chunk_log_probs
                         .iter()
@@ -141,12 +150,19 @@ impl PolicyBackend for LinearLogProbPolicy {
                         grads[(tid as usize) % self.weights.len()] += g;
                     }
                 }
+                SamplePayload::Agentic(ag) => {
+                    for (&tid, &g) in ag.response_ids.iter().zip(sig.iter()) {
+                        grads[(tid as usize) % self.weights.len()] += g;
+                    }
+                }
                 SamplePayload::Denoising(_) => {
                     for (i, &g) in sig.iter().enumerate() {
                         grads[i % self.weights.len()] += g;
                     }
                 }
-                SamplePayload::Control(_) | SamplePayload::WorldImagination(_) => {
+                SamplePayload::Control(_)
+                | SamplePayload::ActionChunk(_)
+                | SamplePayload::WorldImagination(_) => {
                     if let Some(&g) = sig.first() {
                         grads[0] += g;
                     }

@@ -84,6 +84,7 @@ pub extern "C" fn synop_rl_grpo_trainer_new(
             kl_beta: cfg.kl_beta,
             kl_estimator,
             advantage_kind,
+            ..GrpoConfig::default()
         };
         let owner = Arc::new(CxxCallbackOwner::new(user_data, drop_fn));
         let policy = CxxPolicyBackend {

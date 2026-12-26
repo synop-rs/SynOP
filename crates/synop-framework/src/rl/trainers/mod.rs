@@ -1,9 +1,11 @@
-//! Pure Reinforcement Learning trainer families ONLY (9 pure RL trainers):
-//! - LLM On-Policy PG (`llm`): `GrpoTrainer`, `PpoTrainer`
+//! Pure Reinforcement Learning trainer families ONLY:
+//! - LLM On-Policy PG (`llm`): `GrpoTrainer`, `AgenticGrpoTrainer`, `PpoTrainer`
 //! - Image/Video Diffusion & Flow RL (`diffusion`): `FlowGrpoTrainer`
 //! - Video-Native RL (`video`): `VideoGrpoTrainer`
 //! - Audio Language Model RL (`audio_lm`): `AudioLmGrpoTrainer`
-//! - General Control & Robotics RL (`control`): `EnvPpoTrainer`, `SacTrainer`, `DqnTrainer`
+//! - General Control RL (`control`): `EnvPpoTrainer`, `SacTrainer`, `DqnTrainer`
+//! - Multi-Agent RL (`multi_agent`): `MappoTrainer`
+//! - Robotics / VLA Action-Chunk RL (`robotics`): `RoboticsChunkPpoTrainer`
 //! - Model-Based World Model RL (`world`): `DreamerTrainer`
 //!
 //! Non-RL trainers live in their dedicated peer modules:
@@ -13,6 +15,8 @@ pub mod audio_lm;
 pub mod control;
 pub mod diffusion;
 pub mod llm;
+pub mod multi_agent;
+pub mod robotics;
 pub mod video;
 pub mod world;
 
@@ -23,6 +27,11 @@ pub use control::{
     SacTrainer,
 };
 pub use diffusion::{FlowGrpoConfig, FlowGrpoTrainer};
-pub use llm::{GrpoAdvantageKind, GrpoConfig, GrpoTrainer, PpoConfig, PpoTrainer};
+pub use llm::{
+    AgenticGrpoConfig, AgenticGrpoTrainer, GrpoAdvantageKind, GrpoConfig, GrpoTrainer, PpoConfig,
+    PpoTrainer,
+};
+pub use multi_agent::{MappoConfig, MappoTrainer};
+pub use robotics::{clamp_action_chunk_safe, RoboticsChunkPpoConfig, RoboticsChunkPpoTrainer};
 pub use video::{VideoGrpoConfig, VideoGrpoTrainer};
 pub use world::{DreamerConfig, DreamerTrainer};

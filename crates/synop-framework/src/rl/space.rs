@@ -1,13 +1,13 @@
 //! Universal RL spaces and domain-agnostic trajectory / sample payloads.
 //!
 //! Designed so a single `synop::rl` abstraction covers:
-//! 1. **LLM / Multimodal RLHF & RLVR** (`TokenSequence` + `TokenRollout`)
+//! 1. **LLM / Multimodal RLHF & RLVR** (`TokenSequence` + `TokenRollout` / `AgenticTrajectory`)
 //! 2. **Image & Video Diffusion / Flow RL** (`LatentTensor([B, T, C, H, W])` + `DenoisingTrajectory`)
-//! 3. **General On/Off-Policy Control & Robotics RL** (`Discrete` / `Box` + `EnvTransition`)
+//! 3. **General On/Off-Policy Control, MARL & Robotics RL** (`Discrete` / `Box` + `EnvTransition` / `MultiAgentTransition` / `ActionChunkTransition`)
 
 use std::collections::BTreeMap;
 
-use crate::core::config::{FrameworkError, FrameworkResult};
+use crate::core::config::{FrameworkError, FrameworkResult, MetricMap};
 
 /// Unified action space across control, LLM generation, and diffusion/flow synthesis.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,6 +175,74 @@ pub struct TokenRollout {
     pub finish_reason: String,
 }
 
+/// Multi-turn tool-use / multi-agent role-graph trajectory with explicit token-level
+/// loss masking, turn boundaries, per-turn process rewards, role tags, and rollout
+/// policy generation metadata for staleness control.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AgenticTrajectory {
+    pub prompt_ids: Vec<u32>,
+    pub response_ids: Vec<u32>,
+    /// Behavior policy per-token log-probabilities `log pi_old(a_t | s_t)`.
+    pub old_log_probs: Vec<f32>,
+    /// Optional reference policy per-token log-probabilities `log pi_ref(a_t | s_t)`.
+    pub ref_log_probs: Option<Vec<f32>>,
+    /// Optional critic per-token value estimates `V(s_t)`.
+    pub values: Option<Vec<f32>>,
+    /// Token-level loss mask aligned with `response_ids`:
+    /// `1` = trainable agent/assistant token, `0` = masked environment/tool-response token.
+    pub loss_mask: Vec<u8>,
+    /// Token indices into `response_ids` delineating turn boundaries.
+    /// Accepts either full fenceposts `[0, t1, ..., len]`, turn end indices `[t1, ..., len]`,
+    /// or turn start indices `[0, t1, ...]`; empty defaults to a single turn `[0..len)`.
+    pub turn_boundaries: Vec<usize>,
+    /// Optional per-turn process rewards aligned with turns defined by `turn_boundaries`.
+    pub turn_rewards: Vec<f32>,
+    /// Per-turn or per-node agent role labels (e.g., `["planner", "worker", "verifier"]`).
+    pub agent_roles: Vec<String>,
+    /// Policy weight generation that produced this rollout (used for staleness / lag checks).
+    pub policy_generation: u64,
+    pub finish_reason: String,
+}
+
+impl AgenticTrajectory {
+    /// Number of trainable (`loss_mask[t] != 0`) tokens in this trajectory.
+    pub fn active_token_count(&self) -> usize {
+        self.loss_mask.iter().filter(|&&m| m != 0).count()
+    }
+
+    /// Number of masked (`loss_mask[t] == 0`) environment/tool tokens in this trajectory.
+    pub fn masked_token_count(&self) -> usize {
+        self.loss_mask.len().saturating_sub(self.active_token_count())
+    }
+
+    /// Resolves half-open `[start, end)` token index spans for each turn in `response_ids`.
+    pub fn turn_spans(&self) -> Vec<(usize, usize)> {
+        let len = self.response_ids.len();
+        if len == 0 {
+            return Vec::new();
+        }
+        if self.turn_boundaries.is_empty() {
+            return vec![(0, len)];
+        }
+        let mut pts = Vec::with_capacity(self.turn_boundaries.len() + 2);
+        pts.push(0);
+        for &b in &self.turn_boundaries {
+            pts.push(b.min(len));
+        }
+        pts.push(len);
+        pts.sort_unstable();
+        pts.dedup();
+        pts.windows(2)
+            .filter_map(|w| if w[0] < w[1] { Some((w[0], w[1])) } else { None })
+            .collect()
+    }
+
+    /// Number of turns represented in this trajectory.
+    pub fn num_turns(&self) -> usize {
+        self.turn_spans().len()
+    }
+}
+
 /// Image (`T = 1`) and Video (`T > 1`) diffusion / flow-matching denoising trajectory.
 ///
 /// Supports DDPO, Flow-GRPO, DanceGRPO, Diffusion-DPO, Flow-DPO, and ReFL / DRaFT.
@@ -235,6 +303,77 @@ impl EnvTransition {
     }
 }
 
+/// Simultaneous multi-agent environment step output (CTDE / cooperative / mixed-motive MARL).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiAgentStep {
+    pub obs_per_agent: Vec<Vec<f32>>,
+    pub global_state: Vec<f32>,
+    pub rewards_per_agent: Vec<f32>,
+    pub team_reward: f32,
+    pub terminated_per_agent: Vec<bool>,
+    pub truncated: bool,
+    pub info: MetricMap,
+}
+
+impl MultiAgentStep {
+    pub fn all_done(&self) -> bool {
+        self.truncated
+            || (!self.terminated_per_agent.is_empty()
+                && self.terminated_per_agent.iter().all(|&t| t))
+    }
+
+    pub fn any_done(&self) -> bool {
+        self.truncated || self.terminated_per_agent.iter().any(|&t| t)
+    }
+}
+
+/// Single agent's CTDE transition carrying both local observation and centralized global state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiAgentTransition {
+    pub agent_idx: usize,
+    pub obs: Vec<f32>,
+    pub global_state: Vec<f32>,
+    pub action: Action,
+    pub reward: f32,
+    pub next_obs: Vec<f32>,
+    pub next_global_state: Vec<f32>,
+    pub terminated: bool,
+    pub truncated: bool,
+    pub log_prob: f32,
+    pub value: f32,
+}
+
+impl MultiAgentTransition {
+    pub fn done(&self) -> bool {
+        self.terminated || self.truncated
+    }
+}
+
+/// Robotics / VLA receding-horizon action-chunk transition with safety & imagination metadata.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ActionChunkTransition {
+    pub obs: Vec<f32>,
+    /// Executed action chunk flattened `[horizon * action_dim]`.
+    pub action_chunk: Vec<f32>,
+    pub horizon: usize,
+    pub action_dim: usize,
+    pub reward: f32,
+    pub next_obs: Vec<f32>,
+    pub terminated: bool,
+    pub truncated: bool,
+    pub log_prob: f32,
+    pub ref_log_prob: Option<f32>,
+    pub value: f32,
+    pub safety_violations: u32,
+    pub is_imagined: bool,
+}
+
+impl ActionChunkTransition {
+    pub fn done(&self) -> bool {
+        self.terminated || self.truncated
+    }
+}
+
 /// Video-native generative / world-model trajectory supporting Diffusion Forcing
 /// (per-frame independent timesteps), causal chunked rollouts (CausVid / Self-Forcing),
 /// and spatio-temporal quality / motion / flicker evaluation.
@@ -282,7 +421,7 @@ pub struct AlignmentSpan {
 ///
 /// Represents interleaved or parallel text + multi-codebook RVQ audio streams:
 /// codebook `0` typically carries semantic tokens while codebooks `1..Q-1` carry
-/// fine acoustic detail (e.g., Moshi, Qwen2.5-Omni, CosyVoice, GLM-4-Voice, AudioLM).
+/// fine acoustic detail for speech/codec omni language models.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioLmRollout {
     /// Text stream token IDs (transcript / assistant text / duplex text channel).
@@ -371,10 +510,12 @@ pub struct WorldImaginationRollout {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SamplePayload {
     Tokens(TokenRollout),
+    Agentic(AgenticTrajectory),
     Denoising(DenoisingTrajectory),
     Video(VideoTrajectory),
     AudioLm(AudioLmRollout),
     Control(EnvTransition),
+    ActionChunk(ActionChunkTransition),
     WorldImagination(WorldImaginationRollout),
 }
 
@@ -395,6 +536,15 @@ impl RolloutSample {
             sample_id,
             group_id,
             payload: SamplePayload::Tokens(rollout),
+            metadata: BTreeMap::new(),
+        }
+    }
+
+    pub fn agentic(sample_id: u64, group_id: u64, traj: AgenticTrajectory) -> Self {
+        Self {
+            sample_id,
+            group_id,
+            payload: SamplePayload::Agentic(traj),
             metadata: BTreeMap::new(),
         }
     }
@@ -435,6 +585,19 @@ impl RolloutSample {
         }
     }
 
+    pub fn action_chunk(
+        sample_id: u64,
+        group_id: u64,
+        transition: ActionChunkTransition,
+    ) -> Self {
+        Self {
+            sample_id,
+            group_id,
+            payload: SamplePayload::ActionChunk(transition),
+            metadata: BTreeMap::new(),
+        }
+    }
+
     pub fn world_imagination(
         sample_id: u64,
         group_id: u64,
@@ -451,6 +614,13 @@ impl RolloutSample {
     pub fn as_tokens(&self) -> Option<&TokenRollout> {
         match &self.payload {
             SamplePayload::Tokens(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub fn as_agentic(&self) -> Option<&AgenticTrajectory> {
+        match &self.payload {
+            SamplePayload::Agentic(a) => Some(a),
             _ => None,
         }
     }
@@ -479,6 +649,13 @@ impl RolloutSample {
     pub fn as_control(&self) -> Option<&EnvTransition> {
         match &self.payload {
             SamplePayload::Control(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    pub fn as_action_chunk(&self) -> Option<&ActionChunkTransition> {
+        match &self.payload {
+            SamplePayload::ActionChunk(ac) => Some(ac),
             _ => None,
         }
     }

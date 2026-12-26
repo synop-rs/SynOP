@@ -168,6 +168,7 @@ impl<P: PolicyBackend> OpdTrainer<P> {
                 let old_owned: Vec<f32>;
                 let old_lp: &[f32] = match &sample.payload {
                     SamplePayload::Tokens(t) => &t.old_log_probs,
+                    SamplePayload::Agentic(ag) => &ag.old_log_probs,
                     SamplePayload::Denoising(d) => &d.step_log_probs,
                     SamplePayload::Video(v) => &v.chunk_log_probs,
                     SamplePayload::AudioLm(a) => {
@@ -176,6 +177,10 @@ impl<P: PolicyBackend> OpdTrainer<P> {
                     }
                     SamplePayload::Control(c) => {
                         old_owned = vec![c.log_prob];
+                        &old_owned
+                    }
+                    SamplePayload::ActionChunk(ac) => {
+                        old_owned = vec![ac.log_prob];
                         &old_owned
                     }
                     SamplePayload::WorldImagination(w) => &w.log_probs,

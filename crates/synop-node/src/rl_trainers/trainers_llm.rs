@@ -69,6 +69,7 @@ impl NativeGrpoTrainer {
             kl_beta: cfg.kl_beta.unwrap_or(0.04),
             kl_estimator: parse_kl_kind(cfg.kl_kind.as_deref())?,
             advantage_kind: parse_adv_kind(cfg.advantage_kind.as_deref())?,
+            ..GrpoConfig::default()
         };
         let policy = JsPolicyBackend {
             domain: SampleDomain::Token,

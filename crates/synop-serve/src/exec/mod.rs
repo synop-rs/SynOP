@@ -8,6 +8,7 @@ pub mod compiled_step;
 pub mod composable_kv;
 pub mod disagg;
 pub mod gov_and_transport;
+pub mod model_binding;
 pub mod pipeline;
 pub mod serving_attn;
 pub mod spec_and_lora;

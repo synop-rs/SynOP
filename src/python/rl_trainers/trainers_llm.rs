@@ -82,6 +82,7 @@ impl PyGrpoTrainer {
             kl_beta,
             kl_estimator: parse_kl_kind(kl_kind)?,
             advantage_kind: parse_advantage_kind(advantage_kind)?,
+            ..GrpoConfig::default()
         };
         let pol = PyPolicyBackend::from_py(py, policy)?;
         let roll = Arc::new(PyRolloutBackend::from_py(rollout, DefaultPayloadKind::Tokens)?);
