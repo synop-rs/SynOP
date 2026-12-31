@@ -10,6 +10,24 @@ use std::sync::Arc;
 use synop_dtype::*;
 use synop_hal::*;
 
+#[test]
+fn test_nvrtc_sm121_target_selection() {
+    // Exercise the toolkit boundary on CPU-only CI, without loading the CUDA driver.
+    let fallback = NvrtcTargetResolver::resolve_for_nvrtc(121, 12, 8);
+    assert_eq!(fallback.requested_sm, 121);
+    assert_eq!(fallback.resolved_sm, 120);
+    assert_eq!(fallback.arch_flag, "--gpu-architecture=compute_120");
+    assert!(fallback.clamped_by_toolkit);
+    assert_eq!(fallback.effective_fa, FlashAttentionVersion::Fa2WarpMma);
+
+    let sm120 = NvrtcTargetResolver::resolve_for_nvrtc(120, 12, 8);
+    assert_eq!(sm120.arch_flag, "--gpu-architecture=compute_120a");
+    assert!(!sm120.clamped_by_toolkit);
+    let sm121 = NvrtcTargetResolver::resolve_for_nvrtc(121, 12, 9);
+    assert_eq!(sm121.arch_flag, "--gpu-architecture=compute_121a");
+    assert!(!sm121.clamped_by_toolkit);
+}
+
 fn pick_best_cuda_device() -> Option<Arc<CudaDevice>> {
     let devs = CudaDevice::enumerate_all().expect("CUDA enumeration should not fail");
     if devs.is_empty() {

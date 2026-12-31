@@ -5,7 +5,7 @@
 //! 2. Verifies `NvrtcTargetResolver` arch-specific `compute_90a`/`compute_100a`/`compute_103a`/
 //!    `compute_120a`/`compute_121a` selection and safe toolkit-version clamping (CUDA 12.4 vs 12.8/12.9).
 //! 3. Verifies real `NvrtcCompiler::probe_and_load()` (pure CPU PTX compile, zero GPU contention!)
-//!    compiling `FLASH_ATTN_TILED_CUDA_SRC` across SM75, SM80, SM89, SM90, SM100(clamped), SM120(clamped).
+//!    compiling `FLASH_ATTN_TILED_CUDA_SRC` across SM75, SM80, SM89, SM90, SM100, SM120 and SM121.
 //! 4. Verifies `ExternalFlashAttnPort` + `FlashAttnBackendRegistry` plugin dispatch & native fallback.
 
 use std::sync::Arc;
@@ -109,13 +109,13 @@ fn test_gpu_arch_matrix_sm70_to_sm121_and_isa_guards() {
 }
 
 #[test]
-fn test_real_nvrtc_multi_arch_ptx_compile_and_external_flash_attn_port_spi() {
+fn test_real_nvrtc_multi_arch_ptx_compile() {
     // 1. Real `libnvrtc.so` compilation via `synop-hal::NvrtcCompiler` (pure CPU, 0 VRAM, 0 GPU launch!)
     //    Verifies ACTUAL PTX `.target` directives and hardware ISA isolation (`cp.async`, `wgmma`, `tcgen05`)!
     if let Some(nvrtc) = NvrtcCompiler::probe_and_load() {
         let (maj, min) = nvrtc.toolkit_version();
         let has_cu128 = (maj * 100 + min) >= 1208;
-        for sm in [75u32, 80, 89, 90, 100, 120] {
+        for sm in [75u32, 80, 89, 90, 100, 120, 121] {
             let ptx = nvrtc
                 .compile_to_ptx(FLASH_ATTN_TILED_CUDA_SRC, "flash_attn_tiled.cu", sm)
                 .expect("NVRTC multi-arch compile failed");
@@ -158,20 +158,39 @@ fn test_real_nvrtc_multi_arch_ptx_compile_and_external_flash_attn_port_spi() {
                     assert!(ptx_str.contains("tcgen05.fence::after_thread_sync"), "SM100a must emit real tcgen05 fence");
                     assert!(!ptx_str.contains("wgmma"), "SM100a must NOT emit Hopper wgmma!");
                 }
-                120 if has_cu128 => {
-                    assert!(ptx_str.contains(".target sm_120a"), "CUDA 12.8+ SM120 must target sm_120a");
+                120 | 121 if has_cu128 => {
+                    let target = match (sm, maj, min) {
+                        (120, _, _) => "sm_120a",
+                        (121, 12, 8) => "sm_120",
+                        _ => "sm_121a",
+                    };
+                    // Compare the full target so sm_120a cannot pass as sm_120.
+                    let actual = ptx_str.lines().find_map(|line| {
+                        let mut words = line.split_whitespace();
+                        if words.next()? != ".target" {
+                            return None;
+                        }
+                        Some(words.next()?.trim_end_matches(','))
+                    });
+                    assert_eq!(actual, Some(target), "NVRTC {maj}.{min} for SM{sm}");
                     assert!(ptx_str.contains("cp.async.ca.shared.global"));
-                    assert!(!ptx_str.contains("wgmma"), "SM120a must NOT emit Hopper wgmma!");
-                    assert!(!ptx_str.contains("tcgen05"), "SM120a must NOT emit Blackwell DC tcgen05!");
+                    assert!(!ptx_str.contains("wgmma"), "SM{sm} must NOT emit Hopper wgmma!");
+                    assert!(!ptx_str.contains("tcgen05"), "SM{sm} must NOT emit Blackwell DC tcgen05!");
+                    println!("[NVRTC {maj}.{min}] SM{sm} -> {target}");
                 }
                 _ => {}
             }
         }
         println!(
-            "[Real NVRTC {maj}.{min} Multi-Arch PTX] Verified SM75/80/89(cp.async)/90a(wgmma)/100a(tcgen05={has_cu128})/120a(zero-wgmma+zero-tcgen05={has_cu128}) OK"
+            "[Real NVRTC {maj}.{min} Multi-Arch PTX] Verified SM75/80/89/90/100/120/121"
         );
+    } else {
+        println!("Skipping PTX compilation: NVRTC unavailable");
     }
+}
 
+#[test]
+fn test_external_flash_attn_port_spi() {
     // 2. Open `ExternalFlashAttnPort` SPI plugin dispatch & clean fallback to SynOP native backend
     struct CustomPortedFaPlugin;
     impl ExternalFlashAttnPort for CustomPortedFaPlugin {
@@ -323,6 +342,59 @@ int synop_ext_flash_attn_fwd_v1(
     let _ = std::fs::remove_file(so_path);
 
     println!("[ExternalFlashAttnPort + Real C-ABI dlopen .so] Priority Dispatch + Native Fallback + C-ABI Parity(diff={c_diff:e}) OK");
+}
+
+// Run explicitly on GB10. Missing hardware or a failed driver JIT must fail this check.
+#[test]
+#[ignore = "requires a physical SM121 GPU and NVRTC"]
+fn test_live_sm121_flash_attn() {
+    let device = synop_hal::CudaDevice::open_device(0).expect("open SM121 device");
+    assert_eq!(device.sm_arch(), 121);
+    let gpu = ComputeContext::cuda(device, 1024 * 1024).unwrap();
+    let cpu = ComputeContext::cpu(2).unwrap();
+    let nvrtc = NvrtcCompiler::probe_and_load().expect("load NVRTC");
+    let (maj, min) = nvrtc.toolkit_version();
+    let target = NvrtcTargetResolver::resolve_for_nvrtc(121, maj, min);
+    println!("SM121 NVRTC {maj}.{min} {}", target.arch_flag);
+
+    // GQA decode and causal prefill, both with a partial final KV tile.
+    for (sq, sk, d) in [(1usize, 65usize, 128usize), (35, 35, 64)] {
+        let mut rng = SplitMix64::new(121);
+        let q = rng.normal_vec(4 * sq * d, 0.5);
+        let k = rng.normal_vec(2 * sk * d, 0.5);
+        let v = rng.normal_vec(2 * sk * d, 0.5);
+        let run = |ctx: &ComputeContext| {
+            let kv_shape = [1, 2, sk as i64, d as i64];
+            let desc = FlashAttnCallDesc {
+                q: &DenseTensor::from_f32_slice(ctx, &[1, 4, sq as i64, d as i64], &q).unwrap(),
+                k: &DenseTensor::from_f32_slice(ctx, &kv_shape, &k).unwrap(),
+                v: &DenseTensor::from_f32_slice(ctx, &kv_shape, &v).unwrap(),
+                is_causal: true,
+                sliding_window: None,
+                scale: 1.0 / (d as f32).sqrt(),
+                logit_softcap: None,
+                requested_version: None,
+            };
+            let engine = DefaultServingAttentionEngine::for_context(ctx);
+            let (out, lse, receipt) = engine.run_versioned_flash_attn(ctx, &desc).unwrap();
+            (out.to_f32_vec(ctx).unwrap(), lse.to_f32_vec(ctx).unwrap(), receipt)
+        };
+        let (expected, expected_lse, _) = run(&cpu);
+        let (actual, actual_lse, receipt) = run(&gpu);
+        assert_eq!(receipt.sm_arch, 121);
+        assert!(!receipt.used_external_port);
+        assert_eq!(receipt.backend_name, "synop_fa2_sm120_blockscaled_fwd");
+        for (name, got, reference, tol) in [
+            ("output", &actual, &expected, 1e-5),
+            ("lse", &actual_lse, &expected_lse, 1e-4),
+        ] {
+            assert_eq!(got.len(), reference.len());
+            assert!(got.iter().chain(reference).all(|v| v.is_finite()));
+            let err = got.iter().zip(reference).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            println!("SM121 sq={sq} sk={sk} d={d} {name} max_abs_error={err:e}");
+            assert!(err < tol, "{name} error {err:e} exceeds {tol:e}");
+        }
+    }
 }
 
 #[test]

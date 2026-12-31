@@ -1238,9 +1238,7 @@ pub struct NvrtcTargetResolution {
     pub effective_fa: FlashAttentionVersion,
 }
 
-/// Resolves safe NVRTC virtual architecture targets (`compute_70`..`compute_120a`) with
-/// automatic toolkit-version clamping so PTX JIT forward-compatibility never crashes when an
-/// older CUDA toolkit compiles for a newer GPU (e.g., CUDA 12.4 NVRTC targeting SM100/SM120).
+/// Selects an NVRTC virtual architecture for the device and installed toolkit.
 pub struct NvrtcTargetResolver;
 
 impl NvrtcTargetResolver {
@@ -1255,7 +1253,9 @@ impl NvrtcTargetResolver {
                 if ver_code >= 1209 {
                     (121, "--gpu-architecture=compute_121a", false)
                 } else if ver_code >= 1208 {
-                    (120, "--gpu-architecture=compute_120a", true)
+                    // NVRTC 12.8 predates SM121. Only generic SM120 PTX is forward
+                    // compatible here: the 'a' suffix locks the code to SM120.
+                    (120, "--gpu-architecture=compute_120", true)
                 } else if ver_code >= 1200 {
                     (90, "--gpu-architecture=compute_90", true)
                 } else {
