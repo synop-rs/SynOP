@@ -28,6 +28,58 @@ fn test_nvrtc_sm121_target_selection() {
     assert!(!sm121.clamped_by_toolkit);
 }
 
+#[test]
+fn test_nvrtc_forward_compat_never_emits_arch_suffix_on_fallback() {
+    // SM103 (Blackwell Ultra) on NVRTC 12.8 must use generic `compute_100`, never `compute_100a`.
+    let sm103_cu128 = NvrtcTargetResolver::resolve_for_nvrtc(103, 12, 8);
+    assert_eq!(sm103_cu128.resolved_sm, 100);
+    assert_eq!(sm103_cu128.arch_flag, "--gpu-architecture=compute_100");
+    assert!(sm103_cu128.clamped_by_toolkit);
+    assert_eq!(sm103_cu128.effective_fa, FlashAttentionVersion::Fa2WarpMma);
+
+    let sm103_cu129 = NvrtcTargetResolver::resolve_for_nvrtc(103, 12, 9);
+    assert_eq!(sm103_cu129.arch_flag, "--gpu-architecture=compute_103a");
+    assert!(!sm103_cu129.clamped_by_toolkit);
+
+    // Non-exact minor revisions (SM91, SM101, SM110, SM122) must never receive an 'a'-locked target.
+    assert_eq!(
+        NvrtcTargetResolver::resolve_for_nvrtc(101, 12, 8).arch_flag,
+        "--gpu-architecture=compute_100"
+    );
+    assert_eq!(
+        NvrtcTargetResolver::resolve_for_nvrtc(110, 12, 9).arch_flag,
+        "--gpu-architecture=compute_103"
+    );
+    assert_eq!(
+        NvrtcTargetResolver::resolve_for_nvrtc(122, 12, 9).arch_flag,
+        "--gpu-architecture=compute_121"
+    );
+    assert_eq!(
+        NvrtcTargetResolver::resolve_for_nvrtc(91, 12, 4).arch_flag,
+        "--gpu-architecture=compute_90"
+    );
+    let sm90_cu118 = NvrtcTargetResolver::resolve_for_nvrtc(90, 11, 8);
+    assert_eq!(sm90_cu118.arch_flag, "--gpu-architecture=compute_89");
+    assert!(sm90_cu118.clamped_by_toolkit);
+    assert_eq!(sm90_cu118.effective_fa, FlashAttentionVersion::Fa2WarpMma);
+
+    // Exhaustive invariant: an architecture-locked 'a' target is ONLY valid on exact SM match.
+    for (maj, min) in [(11, 8), (12, 0), (12, 4), (12, 8), (12, 9), (13, 2)] {
+        for sm in 70u32..=135 {
+            let res = NvrtcTargetResolver::resolve_for_nvrtc(sm, maj, min);
+            if res.arch_flag.ends_with('a') {
+                assert!(
+                    !res.clamped_by_toolkit && res.resolved_sm == sm,
+                    "NVRTC {maj}.{min} SM{sm} emitted arch-locked {} (resolved_sm={}, clamped={})",
+                    res.arch_flag,
+                    res.resolved_sm,
+                    res.clamped_by_toolkit
+                );
+            }
+        }
+    }
+}
+
 fn pick_best_cuda_device() -> Option<Arc<CudaDevice>> {
     let devs = CudaDevice::enumerate_all().expect("CUDA enumeration should not fail");
     if devs.is_empty() {

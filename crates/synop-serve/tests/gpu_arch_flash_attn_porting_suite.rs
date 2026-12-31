@@ -95,8 +95,12 @@ fn test_gpu_arch_matrix_sm70_to_sm121_and_isa_guards() {
     assert_eq!((r128_100.arch_flag, r128_100.clamped_by_toolkit, r128_100.effective_fa), ("--gpu-architecture=compute_100a", false, FlashAttentionVersion::Fa4BlackwellTcgen05Tmem));
     let r128_120 = NvrtcTargetResolver::resolve_for_nvrtc(120, 12, 8);
     assert_eq!((r128_120.arch_flag, r128_120.clamped_by_toolkit, r128_120.effective_fa), ("--gpu-architecture=compute_120a", false, FlashAttentionVersion::Fa2Sm120BlockScaled));
+    let r128_103 = NvrtcTargetResolver::resolve_for_nvrtc(103, 12, 8);
+    assert_eq!((r128_103.arch_flag, r128_103.clamped_by_toolkit, r128_103.effective_fa), ("--gpu-architecture=compute_100", true, FlashAttentionVersion::Fa2WarpMma));
     let r129_103 = NvrtcTargetResolver::resolve_for_nvrtc(103, 12, 9);
     assert_eq!((r129_103.arch_flag, r129_103.clamped_by_toolkit), ("--gpu-architecture=compute_103a", false));
+    let r128_121 = NvrtcTargetResolver::resolve_for_nvrtc(121, 12, 8);
+    assert_eq!((r128_121.arch_flag, r128_121.clamped_by_toolkit, r128_121.effective_fa), ("--gpu-architecture=compute_120", true, FlashAttentionVersion::Fa2WarpMma));
     let r129_121 = NvrtcTargetResolver::resolve_for_nvrtc(121, 12, 9);
     assert_eq!((r129_121.arch_flag, r129_121.clamped_by_toolkit), ("--gpu-architecture=compute_121a", false));
     // Older CUDA 12.4 toolkit clamping SM100 & SM120 safely to compute_90 PTX forward-compat!
@@ -115,7 +119,7 @@ fn test_real_nvrtc_multi_arch_ptx_compile() {
     if let Some(nvrtc) = NvrtcCompiler::probe_and_load() {
         let (maj, min) = nvrtc.toolkit_version();
         let has_cu128 = (maj * 100 + min) >= 1208;
-        for sm in [75u32, 80, 89, 90, 100, 120, 121] {
+        for sm in [75u32, 80, 89, 90, 100, 103, 120, 121] {
             let ptx = nvrtc
                 .compile_to_ptx(FLASH_ATTN_TILED_CUDA_SRC, "flash_attn_tiled.cu", sm)
                 .expect("NVRTC multi-arch compile failed");
@@ -152,11 +156,28 @@ fn test_real_nvrtc_multi_arch_ptx_compile() {
                     assert!(ptx_str.contains("wgmma.fence.sync.aligned"), "SM90a must emit real Hopper wgmma fence");
                     assert!(!ptx_str.contains("tcgen05"), "SM90a must NOT emit Blackwell tcgen05");
                 }
-                100 if has_cu128 => {
-                    assert!(ptx_str.contains(".target sm_100a"), "CUDA 12.8+ SM100 must target sm_100a");
+                100 | 103 if has_cu128 => {
+                    let target = match (sm, maj, min) {
+                        (100, _, _) => "sm_100a",
+                        (103, 12, 8) => "sm_100",
+                        _ => "sm_103a",
+                    };
+                    let actual = ptx_str.lines().find_map(|line| {
+                        let mut words = line.split_whitespace();
+                        if words.next()? != ".target" {
+                            return None;
+                        }
+                        Some(words.next()?.trim_end_matches(','))
+                    });
+                    assert_eq!(actual, Some(target), "NVRTC {maj}.{min} for SM{sm}");
                     assert!(ptx_str.contains("cp.async.ca.shared.global"));
-                    assert!(ptx_str.contains("tcgen05.fence::after_thread_sync"), "SM100a must emit real tcgen05 fence");
-                    assert!(!ptx_str.contains("wgmma"), "SM100a must NOT emit Hopper wgmma!");
+                    if target.ends_with('a') {
+                        assert!(ptx_str.contains("tcgen05.fence::after_thread_sync"), "SM{sm} ({target}) must emit real tcgen05 fence");
+                    } else {
+                        assert!(!ptx_str.contains("tcgen05"), "Generic {target} fallback for SM{sm} must NOT emit tcgen05!");
+                    }
+                    assert!(!ptx_str.contains("wgmma"), "SM{sm} must NOT emit Hopper wgmma!");
+                    println!("[NVRTC {maj}.{min}] SM{sm} -> {target}");
                 }
                 120 | 121 if has_cu128 => {
                     let target = match (sm, maj, min) {
@@ -182,7 +203,7 @@ fn test_real_nvrtc_multi_arch_ptx_compile() {
             }
         }
         println!(
-            "[Real NVRTC {maj}.{min} Multi-Arch PTX] Verified SM75/80/89/90/100/120/121"
+            "[Real NVRTC {maj}.{min} Multi-Arch PTX] Verified SM75/80/89/90/100/103/120/121"
         );
     } else {
         println!("Skipping PTX compilation: NVRTC unavailable");

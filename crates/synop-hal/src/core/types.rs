@@ -1249,7 +1249,18 @@ impl NvrtcTargetResolver {
     ) -> NvrtcTargetResolution {
         let ver_code = nvrtc_major * 100 + nvrtc_minor; // e.g. 12.4 -> 1204, 12.8 -> 1208, 13.0 -> 1300
         let (resolved_sm, arch_flag, clamped) = match sm_arch {
-            121.. => {
+            122.. => {
+                if ver_code >= 1209 {
+                    (121, "--gpu-architecture=compute_121", true)
+                } else if ver_code >= 1208 {
+                    (120, "--gpu-architecture=compute_120", true)
+                } else if ver_code >= 1200 {
+                    (90, "--gpu-architecture=compute_90", true)
+                } else {
+                    (89, "--gpu-architecture=compute_89", true)
+                }
+            }
+            121 => {
                 if ver_code >= 1209 {
                     (121, "--gpu-architecture=compute_121a", false)
                 } else if ver_code >= 1208 {
@@ -1271,18 +1282,41 @@ impl NvrtcTargetResolver {
                     (89, "--gpu-architecture=compute_89", true)
                 }
             }
-            103..=119 => {
+            104..=119 => {
                 if ver_code >= 1209 {
-                    (103, "--gpu-architecture=compute_103a", false)
+                    (103, "--gpu-architecture=compute_103", true)
                 } else if ver_code >= 1208 {
-                    (100, "--gpu-architecture=compute_100a", true)
+                    (100, "--gpu-architecture=compute_100", true)
                 } else if ver_code >= 1200 {
                     (90, "--gpu-architecture=compute_90", true)
                 } else {
                     (89, "--gpu-architecture=compute_89", true)
                 }
             }
-            100..=102 => {
+            103 => {
+                if ver_code >= 1209 {
+                    (103, "--gpu-architecture=compute_103a", false)
+                } else if ver_code >= 1208 {
+                    // NVRTC 12.8 predates SM103 (Blackwell Ultra). Only generic SM100 PTX
+                    // is forward compatible: `compute_100a` locks PTX to SM100 and fails
+                    // with CUDA_ERROR_INVALID_PTX on SM103.
+                    (100, "--gpu-architecture=compute_100", true)
+                } else if ver_code >= 1200 {
+                    (90, "--gpu-architecture=compute_90", true)
+                } else {
+                    (89, "--gpu-architecture=compute_89", true)
+                }
+            }
+            101..=102 => {
+                if ver_code >= 1208 {
+                    (100, "--gpu-architecture=compute_100", true)
+                } else if ver_code >= 1200 {
+                    (90, "--gpu-architecture=compute_90", true)
+                } else {
+                    (89, "--gpu-architecture=compute_89", true)
+                }
+            }
+            100 => {
                 if ver_code >= 1208 {
                     (100, "--gpu-architecture=compute_100a", false)
                 } else if ver_code >= 1200 {
@@ -1291,7 +1325,14 @@ impl NvrtcTargetResolver {
                     (89, "--gpu-architecture=compute_89", true)
                 }
             }
-            90..=99 => {
+            91..=99 => {
+                if ver_code >= 1200 {
+                    (90, "--gpu-architecture=compute_90", true)
+                } else {
+                    (89, "--gpu-architecture=compute_89", true)
+                }
+            }
+            90 => {
                 if ver_code >= 1200 {
                     (90, "--gpu-architecture=compute_90a", false)
                 } else {
@@ -1312,8 +1353,9 @@ impl NvrtcTargetResolver {
         };
 
         let target_profile = GpuArchProfile::from_cuda_sm((sm_arch / 10) as u16, (sm_arch % 10) as u16);
-        // If toolkit clamped SM100/SM120 down to compute_90 (without 90a), downgrade effective FA cleanly to Fa2WarpMma!
-        let effective_fa = if clamped && sm_arch >= 100 {
+        // If toolkit clamped SM90+ to a generic or older target (without the exact arch 'a' suffix),
+        // downgrade effective FA cleanly to Fa2WarpMma so wgmma/tcgen05/sm120a-only paths stay off.
+        let effective_fa = if clamped && sm_arch >= 90 {
             FlashAttentionVersion::Fa2WarpMma
         } else {
             target_profile.preferred_fa
