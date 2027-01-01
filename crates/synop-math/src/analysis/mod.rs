@@ -94,24 +94,60 @@ pub fn logsumexp_f32(xs: &[f32]) -> f64 {
     max_v + sum_exp.ln()
 }
 
-/// Numerically stable softmax over an `f32` slice (accumulated in `f64`).
+/// Collapse-free softmax over an `f32` slice (Barron et al., arXiv:2610.31642).
 pub fn softmax_slice_f32(logits: &[f32]) -> Vec<f32> {
     if logits.is_empty() {
         return Vec::new();
     }
-    let max_v = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64;
-    let mut probs = Vec::with_capacity(logits.len());
-    let mut sum = 0.0f64;
-    for &l in logits {
-        let e = ((l as f64) - max_v).exp();
-        sum += e;
-        probs.push(e as f32);
+    let mut max_v = f64::NEG_INFINITY;
+    let mut i_max = 0usize;
+    for (i, &l) in logits.iter().enumerate() {
+        let v = l as f64;
+        if v > max_v {
+            max_v = v;
+            i_max = i;
+        }
     }
-    let inv = if sum > 0.0 { (1.0 / sum) as f32 } else { 0.0 };
-    for p in &mut probs {
-        *p *= inv;
+    if !max_v.is_finite() {
+        return vec![0.0f32; logits.len()];
     }
-    probs
+    let mut m_other = f64::NEG_INFINITY;
+    for (i, &l) in logits.iter().enumerate() {
+        if i != i_max {
+            let d = l as f64 - max_v;
+            if d > m_other {
+                m_other = d;
+            }
+        }
+    }
+    let sp = if m_other.is_finite() {
+        let sum_other: f64 = logits
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != i_max)
+            .map(|(_, &l)| ((l as f64 - max_v) - m_other).exp())
+            .sum();
+        if sum_other > 0.0 && sum_other.is_finite() {
+            let u = m_other + sum_other.ln();
+            if u <= 0.0 {
+                u.exp().ln_1p()
+            } else {
+                u + (-u).exp().ln_1p()
+            }
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    logits
+        .iter()
+        .enumerate()
+        .map(|(i, &l)| {
+            let shifted = if i == i_max { 0.0 } else { l as f64 - max_v };
+            (shifted - sp).exp() as f32
+        })
+        .collect()
 }
 
 /// Numerically stable `ln(sigmoid(x)) = -ln(1 + exp(-x))` in `f64`.

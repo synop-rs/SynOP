@@ -86,7 +86,20 @@ pub fn cpu_rope_f32(
     Ok(())
 }
 
-/// Parallel numerically stable Softmax over the last dimension `[rows, cols]`.
+#[inline]
+fn softplus_f64(u: f64) -> f64 {
+    if !u.is_finite() {
+        return if u > 0.0 { u } else { 0.0 };
+    }
+    if u <= 0.0 {
+        u.exp().ln_1p()
+    } else {
+        u + (-u).exp().ln_1p()
+    }
+}
+
+/// Parallel collapse-free Softmax over the last dimension `[rows, cols]`
+/// (Barron et al., arXiv:2610.31642: excludes argmax from `logsumexp` via `softplus`).
 pub fn cpu_softmax_f32(
     cpu: &CpuDevice,
     x: &DenseTensor,
@@ -101,29 +114,46 @@ pub fn cpu_softmax_f32(
         .parallel_for_chunks_mut(&mut ys[..rows * cols], cols, 8, |r, dst| {
             let base = r * cols;
             let row = &xs[base..base + cols];
-            let mut max_v = f32::NEG_INFINITY;
-            for &v in row {
-                if v > max_v {
-                    max_v = v;
+            let mut max_v = f64::NEG_INFINITY;
+            let mut i_max = 0usize;
+            for (j, &v) in row.iter().enumerate() {
+                let vf = v as f64;
+                if vf > max_v {
+                    max_v = vf;
+                    i_max = j;
                 }
             }
-            if max_v == f32::NEG_INFINITY {
+            if !max_v.is_finite() {
                 dst.fill(0.0);
                 return;
             }
-            let mut sum = 0.0f32;
-            for j in 0..cols {
-                let e = (row[j] - max_v).exp();
-                dst[j] = e;
-                sum += e;
+            let mut m_other = f64::NEG_INFINITY;
+            for (j, &v) in row.iter().enumerate() {
+                if j != i_max {
+                    let d = v as f64 - max_v;
+                    if d > m_other {
+                        m_other = d;
+                    }
+                }
             }
-            if sum > 0.0 && sum.is_finite() {
-                let inv = 1.0f32 / sum;
-                for v in &mut dst[..cols] {
-                    *v *= inv;
+            let sp = if m_other.is_finite() {
+                let mut sum_other = 0.0f64;
+                for (j, &v) in row.iter().enumerate() {
+                    if j != i_max {
+                        sum_other += ((v as f64 - max_v) - m_other).exp();
+                    }
+                }
+                if sum_other > 0.0 && sum_other.is_finite() {
+                    softplus_f64(m_other + sum_other.ln())
+                } else {
+                    0.0
                 }
             } else {
-                dst.fill(0.0);
+                0.0
+            };
+            for (j, &v) in row.iter().enumerate() {
+                let shifted = if j == i_max { 0.0 } else { v as f64 - max_v };
+                dst[j] = (shifted - sp).exp() as f32;
             }
         });
     Ok(())
@@ -924,7 +954,11 @@ pub fn cpu_rope_bwd_f32(
     Ok(())
 }
 
-/// Exact Softmax Backward: `(dy, y) -> dx`.
+/// Collapse-free Softmax Backward: `(dy, y) -> dx` (Barron et al., arXiv:2610.31642).
+///
+/// Rewrites `dy_j - sum_k y_k dy_k` around `a = argmax_k y_k` using
+/// `c = sum_{k != a} y_k * (dy_a - dy_k)` so `dx_a = y_a * c` never collapses to zero
+/// even when `y_a` rounds to `1.0` in FP32/BF16, preserving `sum_j dx_j == 0`.
 pub fn cpu_softmax_bwd_f32(
     cpu: &CpuDevice,
     dy: &DenseTensor,
@@ -940,12 +974,33 @@ pub fn cpu_softmax_bwd_f32(
     cpu.pool()
         .parallel_for_chunks_mut(&mut dxs[..rows * cols], cols, 8, |r, out_row| {
             let base = r * cols;
-            let mut dot = 0.0f32;
+            if cols == 0 {
+                return;
+            }
+            let mut a = 0usize;
+            let mut y_max = f64::NEG_INFINITY;
             for j in 0..cols {
-                dot += dys[base + j] * ys[base + j];
+                let yj = ys[base + j] as f64;
+                if yj > y_max {
+                    y_max = yj;
+                    a = j;
+                }
+            }
+            let dy_a = dys[base + a] as f64;
+            let mut c = 0.0f64;
+            for j in 0..cols {
+                if j != a {
+                    c += (ys[base + j] as f64) * (dy_a - dys[base + j] as f64);
+                }
             }
             for j in 0..cols {
-                out_row[j] = ys[base + j] * (dys[base + j] - dot);
+                let yj = ys[base + j] as f64;
+                let diff = if j == a {
+                    c
+                } else {
+                    (dys[base + j] as f64 - dy_a) + c
+                };
+                out_row[j] = (yj * diff) as f32;
             }
         });
     Ok(())
@@ -1114,8 +1169,12 @@ pub fn cpu_flash_sdpa_bwd_f32(
     Ok(())
 }
 
-/// Numerically stable Fused Cross-Entropy Forward + Backward:
+/// Collapse-free Fused Cross-Entropy Forward + Backward (Barron et al., arXiv:2610.31642):
 /// `logits[N, V]`, `targets[N] (U32)` -> `(mean_loss, dlogits[N, V])`.
+///
+/// Computes `loss = softplus(logsumexp_{j != t}(z_j - z_t))`, non-target gradients
+/// `g_j = exp((z_j - z_t) - loss) / N`, and target gradient `g_t = -sum_{j != t} g_j`
+/// so high-confidence targets never collapse to zero and `sum_j g_j == 0` holds by construction.
 pub fn cpu_cross_entropy_fwd_bwd_f32(
     cpu: &CpuDevice,
     logits: &DenseTensor,
@@ -1128,8 +1187,8 @@ pub fn cpu_cross_entropy_fwd_bwd_f32(
     let ts = targets.as_host_u32()?;
     let dls = dlogits.as_host_f32_mut()?;
 
-    let mut row_losses = vec![0.0f32; n];
-    let inv_n = 1.0f32 / (n as f32);
+    let mut row_losses = vec![0.0f64; n];
+    let inv_n = 1.0f64 / (n as f64);
 
     cpu.pool().parallel_for_2_chunks_mut(
         &mut dls[..n * vocab],
@@ -1140,42 +1199,56 @@ pub fn cpu_cross_entropy_fwd_bwd_f32(
         |r, out_row, loss_slot| {
             let base = r * vocab;
             let row = &ls[base..base + vocab];
-            let mut max_v = f32::NEG_INFINITY;
-            for &v in row {
-                if v > max_v {
-                    max_v = v;
-                }
-            }
-            if max_v == f32::NEG_INFINITY {
-                out_row.fill(0.0);
-                loss_slot[0] = 0.0;
-                return;
-            }
-            let mut sum_e = 0.0f32;
-            for j in 0..vocab {
-                let e = (row[j] - max_v).exp();
-                out_row[j] = e;
-                sum_e += e;
-            }
-            if !(sum_e > 0.0 && sum_e.is_finite()) {
-                out_row.fill(0.0);
-                loss_slot[0] = 0.0;
-                return;
-            }
-            let inv_sum = 1.0f32 / sum_e;
             let tgt = ts[r] as usize;
-            loss_slot[0] = -(row[tgt] - max_v - sum_e.ln());
-            for (j, out_val) in out_row[..vocab].iter_mut().enumerate() {
-                let mut g = *out_val * inv_sum;
-                if j == tgt {
-                    g -= 1.0f32;
-                }
-                *out_val = g * inv_n;
+            if tgt >= vocab {
+                out_row.fill(0.0);
+                loss_slot[0] = 0.0;
+                return;
             }
+            let z_t = row[tgt] as f64;
+            if !z_t.is_finite() {
+                out_row.fill(0.0);
+                loss_slot[0] = 0.0;
+                return;
+            }
+            let mut m_other = f64::NEG_INFINITY;
+            for (j, &v) in row.iter().enumerate() {
+                if j != tgt {
+                    let d = v as f64 - z_t;
+                    if d > m_other {
+                        m_other = d;
+                    }
+                }
+            }
+            let loss = if m_other.is_finite() {
+                let mut sum_other = 0.0f64;
+                for (j, &v) in row.iter().enumerate() {
+                    if j != tgt {
+                        sum_other += ((v as f64 - z_t) - m_other).exp();
+                    }
+                }
+                if sum_other > 0.0 && sum_other.is_finite() {
+                    softplus_f64(m_other + sum_other.ln())
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            loss_slot[0] = loss;
+            let mut sum_p_other = 0.0f64;
+            for (j, &v) in row.iter().enumerate() {
+                if j != tgt {
+                    let p_j = ((v as f64 - z_t) - loss).exp();
+                    sum_p_other += p_j;
+                    out_row[j] = (p_j * inv_n) as f32;
+                }
+            }
+            out_row[tgt] = (-sum_p_other * inv_n) as f32;
         },
     );
 
-    let mean_loss = row_losses.iter().sum::<f32>() * inv_n;
+    let mean_loss = (row_losses.iter().sum::<f64>() * inv_n) as f32;
     Ok(mean_loss)
 }
 

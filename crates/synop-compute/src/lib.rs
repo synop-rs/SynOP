@@ -199,6 +199,7 @@ pub use kernels::vision_ext_cpu::{InterpolateMode, PadMode};
 pub use optim_ops::{
     adadelta_fused_step, adafactor_step, adagrad_fused_step, adam_fused_step,
     cosine_embedding_loss_fwd_bwd, cross_entropy_ex_fwd_bwd, geglu, geglu_bwd, lion_fused_step,
+    soft_target_cross_entropy_fwd_bwd,
     log_softmax, log_softmax_bwd, margin_ranking_loss_fwd_bwd, nadam_fused_step, nll_loss_fwd_bwd,
     prelu, prelu_bwd, radam_fused_step, rmsprop_fused_step, sgd_fused_step,
     smooth_l1_loss_fwd_bwd, unscale_and_check_finite,

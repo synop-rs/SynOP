@@ -495,6 +495,69 @@ pub fn cpu_prelu_bwd_f32(
     Ok(())
 }
 
+#[inline]
+fn opt_softplus_f64(u: f64) -> f64 {
+    if !u.is_finite() {
+        return if u > 0.0 { u } else { 0.0 };
+    }
+    if u <= 0.0 {
+        u.exp().ln_1p()
+    } else {
+        u + (-u).exp().ln_1p()
+    }
+}
+
+#[inline]
+fn collapse_free_log_softmax_row_f64(row: &[f32], out: &mut [f64]) -> bool {
+    let cols = row.len();
+    if cols == 0 {
+        return false;
+    }
+    let mut mx = f64::NEG_INFINITY;
+    let mut i_max = 0usize;
+    for (c, &v) in row.iter().enumerate() {
+        let vf = v as f64;
+        if vf > mx {
+            mx = vf;
+            i_max = c;
+        }
+    }
+    if !mx.is_finite() {
+        out.fill(0.0);
+        return false;
+    }
+    let mut m_other = f64::NEG_INFINITY;
+    for (c, &v) in row.iter().enumerate() {
+        if c != i_max {
+            let d = v as f64 - mx;
+            if d > m_other {
+                m_other = d;
+            }
+        }
+    }
+    let sp = if m_other.is_finite() {
+        let mut sum_other = 0.0f64;
+        for (c, &v) in row.iter().enumerate() {
+            if c != i_max {
+                sum_other += ((v as f64 - mx) - m_other).exp();
+            }
+        }
+        if sum_other > 0.0 && sum_other.is_finite() {
+            opt_softplus_f64(m_other + sum_other.ln())
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    for (c, &v) in row.iter().enumerate() {
+        let shifted = if c == i_max { 0.0 } else { v as f64 - mx };
+        out[c] = shifted - sp;
+    }
+    true
+}
+
+/// Collapse-free Log-Softmax Forward (Barron et al., arXiv:2610.31642).
 pub fn cpu_log_softmax_fwd_f32(
     cpu: &CpuDevice,
     x: &DenseTensor,
@@ -507,30 +570,19 @@ pub fn cpu_log_softmax_fwd_f32(
     cpu.pool()
         .parallel_for_chunks_mut(&mut os[..rows * cols], cols, 8, |r, out_row| {
             let base = r * cols;
-            let mut mx = f64::NEG_INFINITY;
+            let mut buf = vec![0.0f64; cols];
+            collapse_free_log_softmax_row_f64(&xs[base..base + cols], &mut buf);
             for c in 0..cols {
-                mx = mx.max(xs[base + c] as f64);
-            }
-            if mx == f64::NEG_INFINITY {
-                out_row.fill(0.0);
-                return;
-            }
-            let mut se = 0.0f64;
-            for c in 0..cols {
-                se += (xs[base + c] as f64 - mx).exp();
-            }
-            if se <= 0.0 || !se.is_finite() {
-                out_row.fill(0.0);
-                return;
-            }
-            let lse = mx + se.ln();
-            for c in 0..cols {
-                out_row[c] = (xs[base + c] as f64 - lse) as f32;
+                out_row[c] = buf[c] as f32;
             }
         });
     Ok(())
 }
 
+/// Collapse-free Log-Softmax Backward (Barron et al., arXiv:2610.31642).
+///
+/// At `a = argmax_c y_c`, computes `dx_a = -sum_{c != a} dy_c - exp_m1(y_a) * sum_c dy_c`
+/// so high-confidence targets never collapse to zero when `exp(y_a)` rounds to `1.0`.
 pub fn cpu_log_softmax_bwd_f32(
     dy: &DenseTensor,
     y: &DenseTensor,
@@ -543,12 +595,32 @@ pub fn cpu_log_softmax_bwd_f32(
     let dxs = dx.as_host_f32_mut()?;
     for r in 0..rows {
         let base = r * cols;
-        let mut sum_dy = 0.0f64;
-        for c in 0..cols {
-            sum_dy += dys[base + c] as f64;
+        if cols == 0 {
+            continue;
         }
+        let mut a = 0usize;
+        let mut y_max = f64::NEG_INFINITY;
         for c in 0..cols {
-            dxs[base + c] = (dys[base + c] as f64 - (ys[base + c] as f64).exp() * sum_dy) as f32;
+            let yc = ys[base + c] as f64;
+            if yc > y_max {
+                y_max = yc;
+                a = c;
+            }
+        }
+        let mut sum_dy_other = 0.0f64;
+        for c in 0..cols {
+            if c != a {
+                sum_dy_other += dys[base + c] as f64;
+            }
+        }
+        let sum_dy = sum_dy_other + dys[base + a] as f64;
+        for c in 0..cols {
+            let g = if c == a {
+                -sum_dy_other - (ys[base + a] as f64).exp_m1() * sum_dy
+            } else {
+                dys[base + c] as f64 - (ys[base + c] as f64).exp() * sum_dy
+            };
+            dxs[base + c] = g as f32;
         }
     }
     Ok(())
@@ -668,37 +740,175 @@ pub fn compute_cross_entropy_ex_host(
     let smooth_per_cls = eps / vocab as f64;
     let mut total = 0.0f64;
     let mut dlogits = vec![0.0f32; rows * vocab];
+    let mut log_p_buf = vec![0.0f64; vocab];
     for (r, &t) in targets[..rows].iter().enumerate() {
         if ignore_index == Some(t) {
             continue;
         }
-        let base = r * vocab;
-        let mut mx = f64::NEG_INFINITY;
-        for c in 0..vocab {
-            mx = mx.max(logits[base + c] as f64);
-        }
-        if mx == f64::NEG_INFINITY {
+        let tu = t as usize;
+        if tu >= vocab {
             continue;
         }
-        let mut se = 0.0f64;
-        for c in 0..vocab {
-            se += (logits[base + c] as f64 - mx).exp();
-        }
-        let lse = mx + se.ln();
-        let tu = t as usize;
-        for c in 0..vocab {
-            let log_p = logits[base + c] as f64 - lse;
-            let p = log_p.exp();
-            let q = if c == tu {
-                1.0 - eps + smooth_per_cls
+        let base = r * vocab;
+        let row = &logits[base..base + vocab];
+        if eps == 0.0 {
+            // Exact Barron arXiv:2610.31642 target-excluded cross-entropy:
+            // loss = softplus(logsumexp_{c != tu}(z_c - z_tu)), g_tu = -sum_{c != tu} p_c.
+            let z_t = row[tu] as f64;
+            if !z_t.is_finite() {
+                continue;
+            }
+            let mut m_other = f64::NEG_INFINITY;
+            for (c, &v) in row.iter().enumerate() {
+                if c != tu {
+                    let d = v as f64 - z_t;
+                    if d > m_other {
+                        m_other = d;
+                    }
+                }
+            }
+            let loss_r = if m_other.is_finite() {
+                let mut sum_other = 0.0f64;
+                for (c, &v) in row.iter().enumerate() {
+                    if c != tu {
+                        sum_other += ((v as f64 - z_t) - m_other).exp();
+                    }
+                }
+                if sum_other > 0.0 && sum_other.is_finite() {
+                    opt_softplus_f64(m_other + sum_other.ln())
+                } else {
+                    0.0
+                }
             } else {
-                smooth_per_cls
+                0.0
             };
-            total += -q * log_p;
-            dlogits[base + c] = ((p - q) / denom) as f32;
+            total += loss_r;
+            let mut sum_p_other = 0.0f64;
+            for (c, &v) in row.iter().enumerate() {
+                if c != tu {
+                    let p_c = ((v as f64 - z_t) - loss_r).exp();
+                    sum_p_other += p_c;
+                    dlogits[base + c] = (p_c / denom) as f32;
+                }
+            }
+            dlogits[base + tu] = (-sum_p_other / denom) as f32;
+        } else {
+            if !collapse_free_log_softmax_row_f64(row, &mut log_p_buf) {
+                continue;
+            }
+            let mut a = 0usize;
+            let mut lp_max = f64::NEG_INFINITY;
+            for (c, &lp) in log_p_buf.iter().enumerate() {
+                if lp > lp_max {
+                    lp_max = lp;
+                    a = c;
+                }
+            }
+            let mut sum_g_other = 0.0f64;
+            for (c, &lp) in log_p_buf.iter().enumerate() {
+                let q = if c == tu {
+                    1.0 - eps + smooth_per_cls
+                } else {
+                    smooth_per_cls
+                };
+                total += -q * lp;
+                if c != a {
+                    let g = lp.exp() - q;
+                    sum_g_other += g;
+                    dlogits[base + c] = (g / denom) as f32;
+                }
+            }
+            dlogits[base + a] = (-sum_g_other / denom) as f32;
         }
     }
     Ok(((total / denom) as f32, dlogits))
+}
+
+/// Cancellation-free & collapse-free Soft-Target Cross-Entropy (Barron et al., arXiv:2610.31642 Sec. 3).
+///
+/// Computes `loss = mean_r(-sum_c softmax(z_T)_c * log_softmax(z_S)_c)` and `dL/dz_S`
+/// via centered logit differences `d`, `s = d - log1p(sum(p * expm1(d)))`, `u = p * expm1(s)`,
+/// and `g = (u - q * sum(u)) / rows`, eliminating catastrophic cancellation when `z_S ~= z_T`
+/// (exact `0.0` gradient whenever `z_S == z_T + const`).
+pub fn compute_soft_target_cross_entropy_host(
+    student_logits: &[f32],
+    teacher_logits: &[f32],
+    rows: usize,
+    cols: usize,
+) -> ComputeResult<(f32, Vec<f32>)> {
+    if student_logits.len() != rows * cols || teacher_logits.len() != rows * cols {
+        return Err(ComputeError::InvalidArgument(
+            "soft_target_cross_entropy student/teacher shape mismatch",
+        ));
+    }
+    if rows == 0 || cols == 0 {
+        return Ok((0.0, vec![0.0f32; rows * cols]));
+    }
+    let denom = rows as f64;
+    let mut total_loss = 0.0f64;
+    let mut d_student = vec![0.0f32; rows * cols];
+    let mut log_q = vec![0.0f64; cols];
+    let mut log_p = vec![0.0f64; cols];
+    let mut p = vec![0.0f64; cols];
+    let mut q = vec![0.0f64; cols];
+    let mut d_buf = vec![0.0f64; cols];
+    let mut u_buf = vec![0.0f64; cols];
+
+    for r in 0..rows {
+        let base = r * cols;
+        let zs = &student_logits[base..base + cols];
+        let zt = &teacher_logits[base..base + cols];
+        if !collapse_free_log_softmax_row_f64(zs, &mut log_q)
+            || !collapse_free_log_softmax_row_f64(zt, &mut log_p)
+        {
+            continue;
+        }
+        let mut mean_delta = 0.0f64;
+        for c in 0..cols {
+            p[c] = log_p[c].exp();
+            q[c] = log_q[c].exp();
+            let delta = zs[c] as f64 - zt[c] as f64;
+            mean_delta += p[c] * delta;
+            total_loss += -p[c] * log_q[c];
+        }
+        let mut max_d = f64::NEG_INFINITY;
+        for c in 0..cols {
+            let d = (zs[c] as f64 - zt[c] as f64) - mean_delta;
+            d_buf[c] = d;
+            if d > max_d {
+                max_d = d;
+            }
+        }
+        let use_expm1_path = max_d <= 40.0;
+        let log_z_ratio = if use_expm1_path {
+            let mut sum_p_expm1_d = 0.0f64;
+            for c in 0..cols {
+                sum_p_expm1_d += p[c] * d_buf[c].exp_m1();
+            }
+            sum_p_expm1_d.ln_1p()
+        } else {
+            0.0
+        };
+        let mut sum_u = 0.0f64;
+        for c in 0..cols {
+            let s = if use_expm1_path {
+                d_buf[c] - log_z_ratio
+            } else {
+                log_q[c] - log_p[c]
+            };
+            let u = if s <= 40.0 {
+                p[c] * s.exp_m1()
+            } else {
+                q[c] - p[c]
+            };
+            u_buf[c] = u;
+            sum_u += u;
+        }
+        for c in 0..cols {
+            d_student[base + c] = ((u_buf[c] - q[c] * sum_u) / denom) as f32;
+        }
+    }
+    Ok(((total_loss / denom) as f32, d_student))
 }
 
 pub fn compute_smooth_l1_loss_host(

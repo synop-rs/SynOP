@@ -76,7 +76,12 @@ __global__ void synop_rope_f32(
     out[base + i + half] = x0 * sn + x1 * cs;
 }
 
-// 3. Numerically stable warp-shuffle Softmax: 1 block per row (256 threads).
+static __device__ __forceinline__ float synop_softplus_f32(float u) {
+    if (u <= 0.0f) return log1pf(expf(u));
+    return u + log1pf(expf(-u));
+}
+
+// 3. Collapse-free warp-shuffle Softmax (Barron et al., arXiv:2610.31642): 1 block per row (256 threads).
 __global__ void synop_softmax_f32(
     const float* __restrict__ x,
     float* __restrict__ out,
@@ -88,42 +93,94 @@ __global__ void synop_softmax_f32(
     const float* xrow = x + r * cols;
     float* yrow = out + r * cols;
     __shared__ float smem[8];
+    __shared__ unsigned long long smem_idx[8];
     int lane = threadIdx.x & 31;
     int wid = threadIdx.x >> 5;
 
     float local_max = -3.402823466e+38f;
+    unsigned long long local_idx = cols;
     for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
-        local_max = fmaxf(local_max, xrow[j]);
+        float v = xrow[j];
+        if (v > local_max || (v == local_max && j < local_idx)) {
+            local_max = v;
+            local_idx = j;
+        }
     }
-    local_max = warp_reduce_max(local_max);
-    if (lane == 0) smem[wid] = local_max;
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        float ov = __shfl_down_sync(0xFFFFFFFFu, local_max, offset);
+        unsigned long long oi = __shfl_down_sync(0xFFFFFFFFu, local_idx, offset);
+        if (ov > local_max || (ov == local_max && oi < local_idx)) {
+            local_max = ov;
+            local_idx = oi;
+        }
+    }
+    if (lane == 0) {
+        smem[wid] = local_max;
+        smem_idx[wid] = local_idx;
+    }
     __syncthreads();
-    float row_max = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : -3.402823466e+38f;
     if (wid == 0) {
-        row_max = warp_reduce_max(row_max);
-        if (lane == 0) smem[0] = row_max;
+        int nwarps = blockDim.x >> 5;
+        float v = (lane < nwarps) ? smem[lane] : -3.402823466e+38f;
+        unsigned long long idx = (lane < nwarps) ? smem_idx[lane] : cols;
+        for (int offset = 16; offset > 0; offset >>= 1) {
+            float ov = __shfl_down_sync(0xFFFFFFFFu, v, offset);
+            unsigned long long oi = __shfl_down_sync(0xFFFFFFFFu, idx, offset);
+            if (ov > v || (ov == v && oi < idx)) {
+                v = ov;
+                idx = oi;
+            }
+        }
+        if (lane == 0) {
+            smem[0] = v;
+            smem_idx[0] = idx;
+        }
     }
     __syncthreads();
-    row_max = smem[0];
+    float row_max = smem[0];
+    unsigned long long i_max = smem_idx[0];
+
+    // Second-max over j != i_max so logsumexp(others) never underflows or overflows.
+    float local_m2 = -3.402823466e+38f;
+    for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
+        if (j != i_max) {
+            local_m2 = fmaxf(local_m2, xrow[j] - row_max);
+        }
+    }
+    local_m2 = warp_reduce_max(local_m2);
+    if (lane == 0) smem[wid] = local_m2;
+    __syncthreads();
+    float m_other = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : -3.402823466e+38f;
+    if (wid == 0) {
+        m_other = warp_reduce_max(m_other);
+        if (lane == 0) smem[0] = m_other;
+    }
+    __syncthreads();
+    m_other = smem[0];
 
     float local_sum = 0.0f;
-    for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
-        float e = expf(xrow[j] - row_max);
-        yrow[j] = e;
-        local_sum += e;
+    if (cols > 1 && m_other > -3.0e38f) {
+        for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
+            if (j != i_max) {
+                local_sum += expf((xrow[j] - row_max) - m_other);
+            }
+        }
     }
     local_sum = warp_reduce_sum(local_sum);
     if (lane == 0) smem[wid] = local_sum;
     __syncthreads();
-    float row_sum = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
+    float sum_other = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
     if (wid == 0) {
-        row_sum = warp_reduce_sum(row_sum);
-        if (lane == 0) smem[0] = 1.0f / row_sum;
+        sum_other = warp_reduce_sum(sum_other);
+        if (lane == 0) {
+            smem[0] = (cols > 1 && sum_other > 0.0f) ? synop_softplus_f32(m_other + logf(sum_other)) : 0.0f;
+        }
     }
     __syncthreads();
-    float inv_sum = smem[0];
+    float sp = smem[0];
     for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
-        yrow[j] *= inv_sum;
+        float shifted = (j == i_max) ? 0.0f : (xrow[j] - row_max);
+        yrow[j] = expf(shifted - sp);
     }
 }
 
@@ -834,7 +891,9 @@ __global__ void synop_rope_bwd_f32(
     dx[base + i + half] = -g0 * sn + g1 * cs;
 }
 
-// 14. Softmax Backward: dx = y * (dy - dot(dy, y)).
+// 14. Collapse-free Softmax Backward (Barron et al., arXiv:2610.31642):
+// Pivot around a = argmax_j y_j with c = sum_{k != a} y_k * (dy_a - dy_k),
+// dx_a = y_a * c, dx_j = y_j * ((dy_j - dy_a) + c). Never collapses even when y_a == 1.0f.
 __global__ void synop_softmax_bwd_f32(
     const float* __restrict__ dy,
     const float* __restrict__ y,
@@ -843,27 +902,74 @@ __global__ void synop_softmax_bwd_f32(
     unsigned long long cols
 ) {
     unsigned long long r = (unsigned long long)blockIdx.x;
-    if (r >= rows) return;
+    if (r >= rows || cols == 0) return;
     unsigned long long base = r * cols;
-    float local_dot = 0.0f;
-    for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
-        local_dot += dy[base + j] * y[base + j];
-    }
-    local_dot = warp_reduce_sum(local_dot);
     __shared__ float smem[8];
+    __shared__ unsigned long long smem_idx[8];
     int lane = threadIdx.x & 31;
     int wid = threadIdx.x >> 5;
-    if (lane == 0) smem[wid] = local_dot;
-    __syncthreads();
-    float dot = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
-    if (wid == 0) {
-        dot = warp_reduce_sum(dot);
-        if (lane == 0) smem[0] = dot;
+
+    float local_max = -3.402823466e+38f;
+    unsigned long long local_idx = cols;
+    for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
+        float v = y[base + j];
+        if (v > local_max || (v == local_max && j < local_idx)) {
+            local_max = v;
+            local_idx = j;
+        }
+    }
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        float ov = __shfl_down_sync(0xFFFFFFFFu, local_max, offset);
+        unsigned long long oi = __shfl_down_sync(0xFFFFFFFFu, local_idx, offset);
+        if (ov > local_max || (ov == local_max && oi < local_idx)) {
+            local_max = ov;
+            local_idx = oi;
+        }
+    }
+    if (lane == 0) {
+        smem[wid] = local_max;
+        smem_idx[wid] = local_idx;
     }
     __syncthreads();
-    dot = smem[0];
+    if (wid == 0) {
+        int nwarps = blockDim.x >> 5;
+        float v = (lane < nwarps) ? smem[lane] : -3.402823466e+38f;
+        unsigned long long idx = (lane < nwarps) ? smem_idx[lane] : cols;
+        for (int offset = 16; offset > 0; offset >>= 1) {
+            float ov = __shfl_down_sync(0xFFFFFFFFu, v, offset);
+            unsigned long long oi = __shfl_down_sync(0xFFFFFFFFu, idx, offset);
+            if (ov > v || (ov == v && oi < idx)) {
+                v = ov;
+                idx = oi;
+            }
+        }
+        if (lane == 0) {
+            smem_idx[0] = idx;
+        }
+    }
+    __syncthreads();
+    unsigned long long a = smem_idx[0];
+    float dy_a = dy[base + a];
+
+    float local_c = 0.0f;
     for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
-        dx[base + j] = y[base + j] * (dy[base + j] - dot);
+        if (j != a) {
+            local_c += y[base + j] * (dy_a - dy[base + j]);
+        }
+    }
+    local_c = warp_reduce_sum(local_c);
+    if (lane == 0) smem[wid] = local_c;
+    __syncthreads();
+    float c = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
+    if (wid == 0) {
+        c = warp_reduce_sum(c);
+        if (lane == 0) smem[0] = c;
+    }
+    __syncthreads();
+    c = smem[0];
+    for (unsigned long long j = threadIdx.x; j < cols; j += blockDim.x) {
+        float diff = (j == a) ? c : ((dy[base + j] - dy_a) + c);
+        dx[base + j] = y[base + j] * diff;
     }
 }
 
@@ -1057,7 +1163,9 @@ __global__ void synop_flash_sdpa_bwd_dkv_f32(
     }
 }
 
-// 17. Fused Cross-Entropy Forward + Backward: 1 block per row (256 threads).
+// 17. Collapse-free Fused Cross-Entropy Forward + Backward (Barron et al., arXiv:2610.31642):
+// Excludes target from logsumexp -> loss = softplus(lse_others), g_j = exp((z_j - z_t) - loss) / N,
+// and g_t = -sum_{j != t} g_j so target gradient never collapses and sum_j g_j == 0.
 __global__ void synop_cross_entropy_fwd_bwd_f32(
     const float* __restrict__ logits,
     const unsigned int* __restrict__ targets,
@@ -1074,47 +1182,72 @@ __global__ void synop_cross_entropy_fwd_bwd_f32(
     __shared__ float smem[8];
     int lane = threadIdx.x & 31;
     int wid = threadIdx.x >> 5;
+    unsigned long long tgt = (unsigned long long)targets[r];
+    if (tgt >= vocab) {
+        for (unsigned long long j = threadIdx.x; j < vocab; j += blockDim.x) grow[j] = 0.0f;
+        if (threadIdx.x == 0) row_losses[r] = 0.0f;
+        return;
+    }
+    float z_t = xrow[tgt];
 
-    float local_max = -3.402823466e+38f;
+    float local_m = -3.402823466e+38f;
     for (unsigned long long j = threadIdx.x; j < vocab; j += blockDim.x) {
-        local_max = fmaxf(local_max, xrow[j]);
+        if (j != tgt) {
+            local_m = fmaxf(local_m, xrow[j] - z_t);
+        }
     }
-    local_max = warp_reduce_max(local_max);
-    if (lane == 0) smem[wid] = local_max;
+    local_m = warp_reduce_max(local_m);
+    if (lane == 0) smem[wid] = local_m;
     __syncthreads();
-    float rmax = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : -3.402823466e+38f;
+    float m_other = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : -3.402823466e+38f;
     if (wid == 0) {
-        rmax = warp_reduce_max(rmax);
-        if (lane == 0) smem[0] = rmax;
+        m_other = warp_reduce_max(m_other);
+        if (lane == 0) smem[0] = m_other;
     }
     __syncthreads();
-    rmax = smem[0];
+    m_other = smem[0];
 
     float local_sum = 0.0f;
-    for (unsigned long long j = threadIdx.x; j < vocab; j += blockDim.x) {
-        float e = expf(xrow[j] - rmax);
-        grow[j] = e;
-        local_sum += e;
+    if (vocab > 1 && m_other > -3.0e38f) {
+        for (unsigned long long j = threadIdx.x; j < vocab; j += blockDim.x) {
+            if (j != tgt) {
+                local_sum += expf((xrow[j] - z_t) - m_other);
+            }
+        }
     }
     local_sum = warp_reduce_sum(local_sum);
     if (lane == 0) smem[wid] = local_sum;
     __syncthreads();
-    float rsum = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
-    unsigned int tgt = targets[r];
+    float sum_other = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
     if (wid == 0) {
-        rsum = warp_reduce_sum(rsum);
+        sum_other = warp_reduce_sum(sum_other);
         if (lane == 0) {
-            smem[0] = 1.0f / rsum;
-            row_losses[r] = -(xrow[tgt] - rmax - logf(rsum));
+            float loss = (vocab > 1 && sum_other > 0.0f) ? synop_softplus_f32(m_other + logf(sum_other)) : 0.0f;
+            smem[0] = loss;
+            row_losses[r] = loss;
         }
     }
     __syncthreads();
-    float inv_sum = smem[0];
+    float loss = smem[0];
     float inv_n = 1.0f / (float)rows;
+
+    float local_p_other = 0.0f;
     for (unsigned long long j = threadIdx.x; j < vocab; j += blockDim.x) {
-        float g = grow[j] * inv_sum;
-        if (j == (unsigned long long)tgt) g -= 1.0f;
-        grow[j] = g * inv_n;
+        if (j != tgt) {
+            float p_j = expf((xrow[j] - z_t) - loss);
+            local_p_other += p_j;
+            grow[j] = p_j * inv_n;
+        }
+    }
+    local_p_other = warp_reduce_sum(local_p_other);
+    if (lane == 0) smem[wid] = local_p_other;
+    __syncthreads();
+    float total_p_other = (threadIdx.x < (blockDim.x >> 5)) ? smem[lane] : 0.0f;
+    if (wid == 0) {
+        total_p_other = warp_reduce_sum(total_p_other);
+        if (lane == 0) {
+            grow[tgt] = -total_p_other * inv_n;
+        }
     }
 }
 

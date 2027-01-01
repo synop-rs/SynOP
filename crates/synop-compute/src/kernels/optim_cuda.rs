@@ -464,6 +464,37 @@ pub fn cuda_log_softmax_bwd_f32(
     Ok(())
 }
 
+pub fn cuda_soft_target_cross_entropy_fwd_bwd_f32(
+    ctx: &ComputeContext,
+    student_logits: &DenseTensor,
+    teacher_logits: &DenseTensor,
+    d_student: &mut DenseTensor,
+) -> ComputeResult<f32> {
+    let cols = student_logits.dims()[student_logits.rank() - 1];
+    let rows = student_logits.numel() / cols;
+    let row_losses = DenseTensor::allocate(ctx, &[rows as i64], student_logits.dtype())?;
+    let k = compile_opt_fn(ctx, "synop_opt_soft_target_cross_entropy_fwd_bwd")?;
+    let bufs: [&dyn DeviceBuffer; 4] = [
+        student_logits.buffer(),
+        teacher_logits.buffer(),
+        d_student.buffer(),
+        row_losses.buffer(),
+    ];
+    ctx.device().launch(
+        ctx.stream().as_ref(),
+        k.as_ref(),
+        &KernelArgs::new(LaunchGrid::new_1d(rows.div_ceil(256) as u32, 256), &bufs, &[rows as u64, cols as u64]),
+        &ctx.exec_ctx(),
+    )?;
+    let losses = row_losses.to_f32_vec(ctx)?;
+    let mean = if rows > 0 {
+        (losses.iter().map(|&v| v as f64).sum::<f64>() / rows as f64) as f32
+    } else {
+        0.0
+    };
+    Ok(mean)
+}
+
 pub fn cuda_geglu_fwd_f32(
     ctx: &ComputeContext,
     gate: &DenseTensor,

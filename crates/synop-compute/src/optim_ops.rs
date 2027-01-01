@@ -481,6 +481,49 @@ pub fn cross_entropy_ex_fwd_bwd(
     Ok((loss, dl))
 }
 
+/// Cancellation-free & collapse-free Soft-Target Cross-Entropy (Barron et al., arXiv:2610.31642).
+///
+/// Computes `mean_r(-sum_c softmax(teacher_logits)_c * log_softmax(student_logits)_c)` and its
+/// exact gradient w.r.t. `student_logits`, eliminating catastrophic cancellation when
+/// `student_logits ~= teacher_logits` (guaranteed exact `0.0` gradient when equal up to a constant).
+pub fn soft_target_cross_entropy_fwd_bwd(
+    ctx: &ComputeContext,
+    student_logits: &DenseTensor,
+    teacher_logits: &DenseTensor,
+) -> ComputeResult<(f32, DenseTensor)> {
+    ensure_contiguous!(ctx, student_logits, teacher_logits);
+    if student_logits.dims() != teacher_logits.dims() || student_logits.rank() == 0 {
+        return Err(ComputeError::InvalidArgument(
+            "soft_target_cross_entropy_fwd_bwd requires matching non-scalar shapes",
+        ));
+    }
+    let cols = student_logits.dims()[student_logits.rank() - 1];
+    let rows = student_logits.numel() / cols;
+    match resolve_dispatch_mode(ctx)? {
+        DomainDispatchMode::NativeCuda => {
+            let mut d_student = DenseTensor::allocate(ctx, &dims_i64(student_logits), student_logits.dtype())?;
+            let loss = ocuda::cuda_soft_target_cross_entropy_fwd_bwd_f32(
+                ctx,
+                student_logits,
+                teacher_logits,
+                &mut d_student,
+            )?;
+            ctx.assert_finite_f32_if_strict(loss, "soft_target_cross_entropy_fwd_bwd")?;
+            d_student.assert_finite_if_strict(ctx, "soft_target_cross_entropy_fwd_bwd")?;
+            Ok((loss, d_student))
+        }
+        DomainDispatchMode::NativeCpu | DomainDispatchMode::HostBridged => {
+            let zs_h = student_logits.to_f32_vec(ctx)?;
+            let zt_h = teacher_logits.to_f32_vec(ctx)?;
+            let (loss, d_h) = ocpu::compute_soft_target_cross_entropy_host(&zs_h, &zt_h, rows, cols)?;
+            ctx.assert_finite_f32_if_strict(loss, "soft_target_cross_entropy_fwd_bwd")?;
+            let d_student = DenseTensor::from_f32_slice(ctx, &dims_i64(student_logits), &d_h)?;
+            d_student.assert_finite_if_strict(ctx, "soft_target_cross_entropy_fwd_bwd")?;
+            Ok((loss, d_student))
+        }
+    }
+}
+
 pub fn smooth_l1_loss_fwd_bwd(
     ctx: &ComputeContext,
     pred: &DenseTensor,

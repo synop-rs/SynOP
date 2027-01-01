@@ -4,7 +4,8 @@ use synop_compute::{
     cross_entropy_ex_fwd_bwd, cumsum_dim, gather_dim, geglu, grouped_dropout, index_select,
     interpolate_2d, log_softmax, logsumexp_dim, margin_ranking_loss_fwd_bwd, masked_fill,
     max_min_dim, mean_dim, msa2_shared_kv_sparse_attn_fwd, nll_loss_fwd_bwd, pad_2d, permute_nd,
-    prelu, scatter_add_dim, slice_dim, smooth_l1_loss_fwd_bwd, stack_dim, sum_dim, topk_dim,
+    prelu, scatter_add_dim, slice_dim, smooth_l1_loss_fwd_bwd, soft_target_cross_entropy_fwd_bwd,
+    stack_dim, sum_dim, topk_dim,
     tril_triu, unary_math, var_dim, where_select,
 };
 
@@ -460,6 +461,18 @@ impl Tape {
             reduction,
         )?;
         Ok((loss, self.push_scalar_loss(logits, dlogits)))
+    }
+
+    /// Cancellation-free & collapse-free soft-target distillation cross-entropy
+    /// (Barron et al., arXiv:2610.31642): tracks gradient w.r.t. `student_logits`.
+    pub fn soft_target_cross_entropy_loss(
+        &mut self,
+        student_logits: &TrackedTensor,
+        teacher_logits: &DenseTensor,
+    ) -> ComputeResult<(f32, NodeId)> {
+        let (loss, d_student) =
+            soft_target_cross_entropy_fwd_bwd(&self.ctx, &student_logits.data, teacher_logits)?;
+        Ok((loss, self.push_scalar_loss(student_logits, d_student)))
     }
 
     pub fn smooth_l1_loss(
