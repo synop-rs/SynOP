@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use synop_dtype::{
-    validate_slice_f32, validate_slice_f64, QuantScheme, ScalarDType, StorageFormat,
+    validate_mask_safe_dense_bytes, validate_slice_f32, validate_storage_bytes, NonFiniteError,
+    QuantScheme, ScalarDType, StorageFormat,
 };
 use synop_hal::{CopyEndpoint, DeviceBuffer, DeviceHandle, DeviceKind};
 use synop_opschema::{LayoutContract, TensorMetaSpec, TensorShapeSpec};
@@ -54,47 +55,81 @@ impl DenseTensor {
         Self::from_f32_slice(ctx, dims, data)
     }
 
-    /// Validates that all host-accessible `F32` / `F64` elements of this tensor are finite
-    /// (`!is_nan() && !is_infinite()`), including non-contiguous strided/offset views.
+    /// Constructs a dense tensor of ANY of the 33 [`ScalarDType`]s from little-endian bytes.
+    pub fn from_le_bytes(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        dtype: ScalarDType,
+        bytes: &[u8],
+    ) -> ComputeResult<Self> {
+        let t = Self::allocate(ctx, dims, dtype)?;
+        if bytes.len() != t.byte_len() {
+            return Err(ComputeError::InvalidArgument(
+                "host byte slice length does not match tensor byte_len",
+            ));
+        }
+        if !bytes.is_empty() {
+            ctx.device().copy_async(
+                ctx.stream().as_ref(),
+                CopyEndpoint::host_slice(bytes, false),
+                CopyEndpoint::device_buf(t.storage.inner_buf(), 0),
+                bytes.len(),
+            )?;
+            if ctx.device_kind() != DeviceKind::CPU {
+                ctx.synchronize()?;
+            }
+        }
+        Ok(t)
+    }
+
+    /// Constructs a dense tensor of ANY of the 33 [`ScalarDType`]s after verifying every element
+    /// is strictly finite (`!NaN && !±Inf`).
+    pub fn from_le_bytes_finite(
+        ctx: &ComputeContext,
+        dims: &[i64],
+        dtype: ScalarDType,
+        bytes: &[u8],
+    ) -> ComputeResult<Self> {
+        let numel = dims.iter().try_fold(1usize, |acc, &d| {
+            if d < 0 {
+                None
+            } else {
+                acc.checked_mul(d as usize)
+            }
+        }).ok_or(ComputeError::InvalidArgument("invalid tensor shape"))?;
+        synop_dtype::validate_dense_bytes(dtype, bytes, numel).map_err(|(index, kind)| {
+            ComputeError::NonFinite {
+                op: "DenseTensor::from_le_bytes_finite",
+                index,
+                kind,
+            }
+        })?;
+        Self::from_le_bytes(ctx, dims, dtype, bytes)
+    }
+
+    /// Validates that EVERY host-accessible element (or quantized block scale/payload) of this
+    /// tensor is finite (`!is_nan() && !is_infinite()`) across ALL 33 `ScalarDType`s and ALL 6
+    /// `StorageFormat`s (including `BF16`, `F16`, `TF32`, `F32`, `F64`, `F128`, all 9 `FP8`s,
+    /// `BC32`/`C32`/`C64`/`C128`/`C256`, `BlockQuantized`, `PackedSubByte`, and `CustomFloat`),
+    /// including non-contiguous strided/offset views.
     pub fn assert_finite(&self, op: &'static str) -> ComputeResult<()> {
+        if self.numel == 0 {
+            return Ok(());
+        }
         match self.format {
-            StorageFormat::Dense(ScalarDType::F32) => {
-                if let Ok(vals) = self.as_host_f32() {
-                    validate_slice_f32(vals)
-                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })?;
-                } else if let Some(bytes) = self.storage.as_host_slice() {
-                    let rank = self.rank();
-                    let dims = self.dims();
-                    let off_i = self.storage_offset as isize;
-                    for idx in 0..self.numel {
-                        let mut rem = idx;
-                        let mut src_off = off_i;
-                        for i in (0..rank).rev() {
-                            let c = rem % dims[i];
-                            rem /= dims[i];
-                            src_off += (c as isize) * (self.strides[i] as isize);
-                        }
-                        let b = (src_off as usize) * 4;
-                        if b + 4 <= bytes.len() {
-                            let v = f32::from_ne_bytes([bytes[b], bytes[b + 1], bytes[b + 2], bytes[b + 3]]);
-                            if let Some(kind) = synop_dtype::NonFiniteError::classify_f32(v) {
-                                return Err(ComputeError::NonFinite { op, index: idx, kind });
-                            }
-                        }
+            StorageFormat::Dense(dt) => {
+                if dt == ScalarDType::F32 {
+                    if let Ok(vals) = self.as_host_f32() {
+                        return validate_slice_f32(vals)
+                            .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind });
                     }
                 }
-            }
-            StorageFormat::Dense(ScalarDType::F64) => {
                 if let Ok(bytes) = self.as_host_bytes() {
-                    let mut vals = Vec::with_capacity(self.numel);
-                    for c in bytes.chunks_exact(8) {
-                        vals.push(f64::from_ne_bytes([
-                            c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
-                        ]));
-                    }
-                    validate_slice_f64(&vals)
-                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })?;
-                } else if let Some(bytes) = self.storage.as_host_slice() {
+                    return synop_dtype::validate_dense_bytes(dt, bytes, self.numel)
+                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind });
+                }
+                if let Some(bytes) = self.storage.as_host_slice() {
+                    let bpe = dt.byte_size();
                     let rank = self.rank();
                     let dims = self.dims();
                     let off_i = self.storage_offset as isize;
@@ -106,34 +141,176 @@ impl DenseTensor {
                             rem /= dims[i];
                             src_off += (c as isize) * (self.strides[i] as isize);
                         }
-                        let b = (src_off as usize) * 8;
-                        if b + 8 <= bytes.len() {
-                            let v = f64::from_ne_bytes([
-                                bytes[b], bytes[b + 1], bytes[b + 2], bytes[b + 3],
-                                bytes[b + 4], bytes[b + 5], bytes[b + 6], bytes[b + 7],
-                            ]);
-                            if let Some(kind) = synop_dtype::NonFiniteError::classify_f64(v) {
-                                return Err(ComputeError::NonFinite { op, index: idx, kind });
+                        if src_off >= 0 {
+                            let b = (src_off as usize) * bpe;
+                            if b + bpe <= bytes.len() {
+                                if let Some(kind) =
+                                    NonFiniteError::classify_scalar_le_bytes(dt, &bytes[b..b + bpe])
+                                {
+                                    return Err(ComputeError::NonFinite {
+                                        op,
+                                        index: idx,
+                                        kind,
+                                    });
+                                }
                             }
                         }
                     }
                 }
+                Ok(())
             }
-            _ => {}
+            other => {
+                if let Some(bytes) = self.storage.as_host_slice() {
+                    validate_storage_bytes(other, bytes, self.numel)
+                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Validates that EVERY host-accessible element of this tensor has no `NaN` and no `+Inf`
+    /// while permitting `-Inf` (for causal/padding attention masks) across ALL 33 `ScalarDType`s.
+    pub fn assert_mask_safe(&self, op: &'static str) -> ComputeResult<()> {
+        if self.numel == 0 {
+            return Ok(());
+        }
+        match self.format {
+            StorageFormat::Dense(dt) => {
+                if let Ok(bytes) = self.as_host_bytes() {
+                    return validate_mask_safe_dense_bytes(dt, bytes, self.numel)
+                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind });
+                }
+                if let Some(bytes) = self.storage.as_host_slice() {
+                    let bpe = dt.byte_size();
+                    let rank = self.rank();
+                    let dims = self.dims();
+                    let off_i = self.storage_offset as isize;
+                    for idx in 0..self.numel {
+                        let mut rem = idx;
+                        let mut src_off = off_i;
+                        for i in (0..rank).rev() {
+                            let c = rem % dims[i];
+                            rem /= dims[i];
+                            src_off += (c as isize) * (self.strides[i] as isize);
+                        }
+                        if src_off >= 0 {
+                            let b = (src_off as usize) * bpe;
+                            if b + bpe <= bytes.len() {
+                                if let Some(kind) =
+                                    NonFiniteError::classify_scalar_le_bytes(dt, &bytes[b..b + bpe])
+                                {
+                                    if kind != NonFiniteError::NegInfinity {
+                                        return Err(ComputeError::NonFinite {
+                                            op,
+                                            index: idx,
+                                            kind,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
+            _ => self.assert_finite(op),
+        }
+    }
+
+    /// Context-aware all-dtype finiteness check: validates host memory directly on CPU, or
+    /// dispatches `synop_check_finite_dense` on CUDA (8-byte fault readback) and records any
+    /// non-finite fault into `ctx.numeric_status()`.
+    pub fn assert_finite_on_ctx(
+        &self,
+        ctx: &ComputeContext,
+        op: &'static str,
+    ) -> ComputeResult<()> {
+        if self.numel == 0 {
+            return Ok(());
+        }
+        let res = if self.storage.as_host_slice().is_some() {
+            self.assert_finite(op)
+        } else if ctx.device_kind() == DeviceKind::CUDA {
+            match self.format {
+                StorageFormat::Dense(_) => {
+                    if let Some((index, kind)) =
+                        crate::kernels::cuda::cuda_check_finite_dense(ctx, self, false)?
+                    {
+                        Err(ComputeError::NonFinite { op, index, kind })
+                    } else {
+                        Ok(())
+                    }
+                }
+                other => {
+                    let mut host = vec![0u8; self.byte_len()];
+                    let nbytes = host.len();
+                    if nbytes > 0 {
+                        ctx.device().copy_async(
+                            ctx.stream().as_ref(),
+                            CopyEndpoint::device_buf(self.storage.inner_buf(), 0),
+                            CopyEndpoint::host_slice_mut(&mut host, false),
+                            nbytes,
+                        )?;
+                        ctx.synchronize()?;
+                    }
+                    validate_storage_bytes(other, &host, self.numel)
+                        .map_err(|(index, kind)| ComputeError::NonFinite { op, index, kind })
+                }
+            }
+        } else {
+            Ok(())
+        };
+        if let Err(err) = res {
+            if let ComputeError::NonFinite { kind, .. } = err {
+                ctx.numeric_status().record(0, kind);
+            }
+            return Err(err);
         }
         Ok(())
     }
 
-    /// Runs [`Self::assert_finite`] only when `ctx.finite_guard_policy() == FiniteGuardPolicy::StrictFinite`.
+    /// Context-aware all-dtype MaskSafe check (rejects `NaN` and `+Inf`, permits `-Inf`).
+    pub fn assert_mask_safe_on_ctx(
+        &self,
+        ctx: &ComputeContext,
+        op: &'static str,
+    ) -> ComputeResult<()> {
+        if self.numel == 0 {
+            return Ok(());
+        }
+        let res = if self.storage.as_host_slice().is_some() {
+            self.assert_mask_safe(op)
+        } else if ctx.device_kind() == DeviceKind::CUDA {
+            match self.format {
+                StorageFormat::Dense(_) => {
+                    if let Some((index, kind)) =
+                        crate::kernels::cuda::cuda_check_finite_dense(ctx, self, true)?
+                    {
+                        Err(ComputeError::NonFinite { op, index, kind })
+                    } else {
+                        Ok(())
+                    }
+                }
+                _ => self.assert_finite_on_ctx(ctx, op),
+            }
+        } else {
+            Ok(())
+        };
+        if let Err(err) = res {
+            if let ComputeError::NonFinite { kind, .. } = err {
+                ctx.numeric_status().record(0, kind);
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Runs [`Self::assert_finite_on_ctx`] only when `ctx.finite_guard_policy() == FiniteGuardPolicy::StrictFinite`.
     #[inline]
     pub fn assert_finite_if_strict(&self, ctx: &ComputeContext, op: &'static str) -> ComputeResult<()> {
         if ctx.finite_guard_policy() == FiniteGuardPolicy::StrictFinite {
-            if let Err(err) = self.assert_finite(op) {
-                if let ComputeError::NonFinite { kind, .. } = err {
-                    ctx.numeric_status().record(0, kind);
-                }
-                return Err(err);
-            }
+            self.assert_finite_on_ctx(ctx, op)?;
         }
         Ok(())
     }

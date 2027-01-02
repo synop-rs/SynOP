@@ -108,7 +108,7 @@ impl<'a> VerifiedGrads<'a> {
         let mut total_sq = 0.0f64;
         for (tensor_idx, g) in grads.iter().enumerate() {
             if let Ok(slice) = g.as_host_f32() {
-                // Single pass over host F32 memory: checks finiteness AND accumulates sum of squares.
+                // Fast single pass over host F32 memory: checks finiteness AND accumulates sum of squares.
                 let mut acc = 0.0f64;
                 for (elem_idx, &v) in slice.iter().enumerate() {
                     if let Some(kind) = NonFiniteError::classify_f32(v) {
@@ -124,10 +124,74 @@ impl<'a> VerifiedGrads<'a> {
                     acc += vf * vf;
                 }
                 total_sq += acc;
+            } else if g.as_host_bytes().is_ok() {
+                // Universal all-dtype host path (BF16, F16, TF32, F64, F128, all 9 FP8s, Complex,
+                // BlockQuantized, etc.): validates finiteness bit-accurately first, then computes L2^2.
+                if let Err(err) = g.assert_finite("VerifiedGrads::verify") {
+                    if let ComputeError::NonFinite { index, kind, .. } = err {
+                        ctx.numeric_status().record(tensor_idx as u32, kind);
+                        maybe_warn_non_finite("VerifiedGrads::verify", index, kind.as_str());
+                    }
+                    return Err(err);
+                }
+                let mut acc = 0.0f64;
+                match g.dtype() {
+                    synop_dtype::ScalarDType::BF16 => {
+                        for b in g.as_host_bytes()?.chunks_exact(2) {
+                            let v = synop_dtype::bf16_bits_to_f32_fast(u16::from_le_bytes([b[0], b[1]])) as f64;
+                            acc += v * v;
+                        }
+                    }
+                    synop_dtype::ScalarDType::F16 => {
+                        for b in g.as_host_bytes()?.chunks_exact(2) {
+                            let v = synop_dtype::f16_bits_to_f32_fast(u16::from_le_bytes([b[0], b[1]])) as f64;
+                            acc += v * v;
+                        }
+                    }
+                    synop_dtype::ScalarDType::F64 => {
+                        for b in g.as_host_bytes()?.chunks_exact(8) {
+                            let v = f64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+                            acc += v * v;
+                        }
+                    }
+                    synop_dtype::ScalarDType::F8E4M3FN => {
+                        for &b in g.as_host_bytes()? {
+                            let v = synop_dtype::Fp8Codec::decode_f32(synop_dtype::F8E4M3FN::from_bits(b)) as f64;
+                            acc += v * v;
+                        }
+                    }
+                    synop_dtype::ScalarDType::F8E5M2 => {
+                        for &b in g.as_host_bytes()? {
+                            let v = synop_dtype::Fp8Codec::decode_f32(synop_dtype::F8E5M2::from_bits(b)) as f64;
+                            acc += v * v;
+                        }
+                    }
+                    _ => {
+                        for v in g.to_f32_vec(ctx)? {
+                            let vf = v as f64;
+                            acc += vf * vf;
+                        }
+                    }
+                }
+                total_sq += acc;
             } else {
-                // Non-host device path (e.g., CUDA): compute device-side L2 norm squared,
-                // which propagates NaN/Inf if any element is non-finite.
-                let sq = l2_norm_sq_f32(ctx, g)?;
+                // Non-host device path (e.g., CUDA): run device-side all-dtype finiteness guard first
+                // so BF16/F16/FP8/F64/Complex NaNs/Infs are caught with exact fault index before norm.
+                if let Err(err) = g.assert_finite_on_ctx(ctx, "VerifiedGrads::verify") {
+                    if let ComputeError::NonFinite { index, kind, .. } = err {
+                        ctx.numeric_status().record(tensor_idx as u32, kind);
+                        maybe_warn_non_finite("VerifiedGrads::verify", index, kind.as_str());
+                    }
+                    return Err(err);
+                }
+                let sq = if g.dtype() == synop_dtype::ScalarDType::F32 {
+                    l2_norm_sq_f32(ctx, g)?
+                } else {
+                    g.to_f32_vec(ctx)?
+                        .into_iter()
+                        .map(|v| (v as f64) * (v as f64))
+                        .sum()
+                };
                 if let Some(kind) = NonFiniteError::classify_f64(sq) {
                     ctx.numeric_status().record(tensor_idx as u32, kind);
                     maybe_warn_non_finite("VerifiedGrads::verify", tensor_idx, kind.as_str());
@@ -493,5 +557,54 @@ mod step2_safety_tests {
             .unwrap()
             .expect("clean unscaled grads must issue VerifiedGrads token");
         assert!((verified.total_norm().get() - core::f32::consts::SQRT_2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn verified_grads_rejects_non_finite_bf16_f16_fp8_and_computes_exact_norm() {
+        use synop_dtype::ScalarCodec;
+        let ctx = ComputeContext::cpu(2).unwrap();
+
+        // Clean BF16 gradient [3.0, 4.0] -> exact L2 norm 5.0
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&synop_dtype::BF16::from_f32(3.0).to_bits().to_le_bytes());
+        bytes.extend_from_slice(&synop_dtype::BF16::from_f32(4.0).to_bits().to_le_bytes());
+        let g_bf16 = DenseTensor::from_le_bytes_finite(&ctx, &[2], synop_dtype::ScalarDType::BF16, &bytes).unwrap();
+        let g_bf16_slice = [g_bf16];
+        let verified = VerifiedGrads::verify(&ctx, &g_bf16_slice).unwrap();
+        assert!((verified.total_norm().get() - 5.0).abs() < 1e-3);
+
+        // BF16 NaN rejected with exact index & latches DeviceNumericStatus
+        let mut bad_bytes = Vec::new();
+        bad_bytes.extend_from_slice(&synop_dtype::BF16::from_f32(1.0).to_bits().to_le_bytes());
+        bad_bytes.extend_from_slice(&synop_dtype::BF16::NAN.to_bits().to_le_bytes());
+        assert!(DenseTensor::from_le_bytes_finite(&ctx, &[2], synop_dtype::ScalarDType::BF16, &bad_bytes).is_err());
+        let bad_bf16 = DenseTensor::from_le_bytes(&ctx, &[2], synop_dtype::ScalarDType::BF16, &bad_bytes).unwrap();
+        let err = VerifiedGrads::verify(&ctx, &[bad_bf16]).unwrap_err();
+        assert!(matches!(err, ComputeError::NonFinite { index: 1, kind: NonFiniteError::Nan, .. }));
+        assert!(!ctx.numeric_status().is_clean());
+        ctx.numeric_status().clear();
+
+        // FP8 E4M3FN NaN (0x7F) rejected
+        let bad_fp8 =
+            DenseTensor::from_le_bytes(&ctx, &[3], synop_dtype::ScalarDType::F8E4M3FN, &[0x38, 0x38, 0x7F]).unwrap();
+        let err_fp8 = VerifiedGrads::verify(&ctx, &[bad_fp8]).unwrap_err();
+        assert!(matches!(err_fp8, ComputeError::NonFinite { index: 2, kind: NonFiniteError::Nan, .. }));
+        ctx.numeric_status().clear();
+
+        // F16 +Inf rejected
+        let mut f16_b = Vec::new();
+        f16_b.extend_from_slice(&synop_dtype::F16::INFINITY.to_bits().to_le_bytes());
+        f16_b.extend_from_slice(&synop_dtype::F16::ONE.to_bits().to_le_bytes());
+        let bad_f16 = DenseTensor::from_le_bytes(&ctx, &[2], synop_dtype::ScalarDType::F16, &f16_b).unwrap();
+        let err_f16 = VerifiedGrads::verify(&ctx, &[bad_f16]).unwrap_err();
+        assert!(matches!(
+            err_f16,
+            ComputeError::NonFinite {
+                index: 0,
+                kind: NonFiniteError::PosInfinity,
+                ..
+            }
+        ));
+        ctx.numeric_status().clear();
     }
 }

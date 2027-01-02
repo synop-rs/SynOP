@@ -1492,4 +1492,114 @@ __global__ void synop_rk4_combine_inplace_f32(
 }
 
 
+// 30. All-DType device finiteness & MaskSafe validator (covers all 33 ScalarDTypes on GPU
+//     with only 8 bytes D2H fault readback: fault[0] = {0:OK, 1:NaN, 2:+Inf, 3:-Inf}, fault[1] = idx).
+static __device__ __forceinline__ unsigned int synop_classify_f16_u16(unsigned short bits) {
+    if ((bits & 0x7C00u) != 0x7C00u) return 0u;
+    if ((bits & 0x03FFu) != 0u) return 1u;
+    return ((bits & 0x8000u) == 0u) ? 2u : 3u;
+}
+static __device__ __forceinline__ unsigned int synop_classify_bf16_u16(unsigned short bits) {
+    if ((bits & 0x7F80u) != 0x7F80u) return 0u;
+    if ((bits & 0x007Fu) != 0u) return 1u;
+    return ((bits & 0x8000u) == 0u) ? 2u : 3u;
+}
+static __device__ __forceinline__ unsigned int synop_classify_f32_u32(unsigned int bits) {
+    if ((bits & 0x7F800000u) != 0x7F800000u) return 0u;
+    if ((bits & 0x007FFFFFu) != 0u) return 1u;
+    return ((bits & 0x80000000u) == 0u) ? 2u : 3u;
+}
+static __device__ __forceinline__ unsigned int synop_classify_f64_u64(unsigned long long bits) {
+    if ((bits & 0x7FF0000000000000ULL) != 0x7FF0000000000000ULL) return 0u;
+    if ((bits & 0x000FFFFFFFFFFFFFULL) != 0ULL) return 1u;
+    return ((bits & 0x8000000000000000ULL) == 0ULL) ? 2u : 3u;
+}
+static __device__ __forceinline__ unsigned int synop_classify_f128_u64pair(unsigned long long lo, unsigned long long hi) {
+    unsigned long long exp = (hi >> 48) & 0x7FFFULL;
+    if (exp != 0x7FFFULL) return 0u;
+    if (lo != 0ULL || (hi & 0x0000FFFFFFFFFFFFULL) != 0ULL) return 1u;
+    return ((hi >> 63) == 0ULL) ? 2u : 3u;
+}
+static __device__ __forceinline__ unsigned int synop_classify_fp8_u8(unsigned int dtype_tag, unsigned char b) {
+    unsigned char a = b & 0x7Fu;
+    if (dtype_tag == 32u) return (a == 0x7Fu) ? 1u : 0u; // F8E4M3FN
+    if (dtype_tag == 33u) { // F8E5M2
+        if (a > 0x7Cu) return 1u;
+        if (b == 0x7Cu) return 2u;
+        if (b == 0xFCu) return 3u;
+        return 0u;
+    }
+    if (dtype_tag == 34u || dtype_tag == 35u || dtype_tag == 40u) return (b == 0x80u) ? 1u : 0u; // FNUZ
+    if (dtype_tag == 36u || dtype_tag == 37u) return (b == 0xFFu) ? 1u : 0u; // F8E8M0FNU / F8E5M3FNU
+    if (dtype_tag == 38u) { // F8E3M4
+        if (a > 0x70u) return 1u;
+        if (b == 0x70u) return 2u;
+        if (b == 0xF0u) return 3u;
+        return 0u;
+    }
+    if (dtype_tag == 39u) { // F8E4M3
+        if (a > 0x78u) return 1u;
+        if (b == 0x78u) return 2u;
+        if (b == 0xF8u) return 3u;
+        return 0u;
+    }
+    return 0u;
+}
+
+__global__ void synop_check_finite_dense(
+    const unsigned char* __restrict__ data,
+    unsigned int* __restrict__ fault_out,
+    unsigned long long numel,
+    unsigned long long dtype_tag,
+    unsigned long long allow_neg_inf
+) {
+    unsigned long long i = (unsigned long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= numel) return;
+    unsigned int tag = (unsigned int)dtype_tag;
+    unsigned int kind = 0u;
+    if (tag == 16u) { // F16
+        unsigned short bits = ((const unsigned short*)data)[i];
+        kind = synop_classify_f16_u16(bits);
+    } else if (tag == 17u) { // BF16
+        unsigned short bits = ((const unsigned short*)data)[i];
+        kind = synop_classify_bf16_u16(bits);
+    } else if (tag == 18u || tag == 19u) { // TF32 / F32
+        unsigned int bits = ((const unsigned int*)data)[i];
+        kind = synop_classify_f32_u32(bits);
+    } else if (tag == 20u) { // F64
+        unsigned long long bits = ((const unsigned long long*)data)[i];
+        kind = synop_classify_f64_u64(bits);
+    } else if (tag == 21u) { // F128
+        const unsigned long long* p = ((const unsigned long long*)data) + i * 2ULL;
+        kind = synop_classify_f128_u64pair(p[0], p[1]);
+    } else if (tag >= 32u && tag <= 40u) { // All 9 FP8 variants
+        kind = synop_classify_fp8_u8(tag, data[i]);
+    } else if (tag == 46u) { // BC32 (2x BF16)
+        const unsigned short* p = ((const unsigned short*)data) + i * 2ULL;
+        kind = synop_classify_bf16_u16(p[0]);
+        if (kind == 0u) kind = synop_classify_bf16_u16(p[1]);
+    } else if (tag == 47u) { // C32 (2x F16)
+        const unsigned short* p = ((const unsigned short*)data) + i * 2ULL;
+        kind = synop_classify_f16_u16(p[0]);
+        if (kind == 0u) kind = synop_classify_f16_u16(p[1]);
+    } else if (tag == 48u) { // C64 (2x F32)
+        const unsigned int* p = ((const unsigned int*)data) + i * 2ULL;
+        kind = synop_classify_f32_u32(p[0]);
+        if (kind == 0u) kind = synop_classify_f32_u32(p[1]);
+    } else if (tag == 49u) { // C128 (2x F64)
+        const unsigned long long* p = ((const unsigned long long*)data) + i * 2ULL;
+        kind = synop_classify_f64_u64(p[0]);
+        if (kind == 0u) kind = synop_classify_f64_u64(p[1]);
+    } else if (tag == 50u) { // C256 (2x F128)
+        const unsigned long long* p = ((const unsigned long long*)data) + i * 4ULL;
+        kind = synop_classify_f128_u64pair(p[0], p[1]);
+        if (kind == 0u) kind = synop_classify_f128_u64pair(p[2], p[3]);
+    }
+    if (kind != 0u && !(allow_neg_inf != 0ULL && kind == 3u)) {
+        if (atomicCAS(&fault_out[0], 0u, kind) == 0u) {
+            fault_out[1] = (unsigned int)i;
+        }
+    }
+}
+
 } // extern "C"

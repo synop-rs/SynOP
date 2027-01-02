@@ -1914,3 +1914,59 @@ pub fn cuda_quantized_linear_q4_0(
         .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
     Ok(())
 }
+
+/// Device-side all-dtype finiteness & MaskSafe validator (8-byte D2H fault readback, zero full copy).
+pub fn cuda_check_finite_dense(
+    ctx: &ComputeContext,
+    t: &DenseTensor,
+    allow_neg_inf: bool,
+) -> ComputeResult<Option<(usize, synop_dtype::NonFiniteError)>> {
+    let n = t.numel();
+    if n == 0 {
+        return Ok(None);
+    }
+    let dt = match t.storage_format() {
+        synop_dtype::StorageFormat::Dense(dt) => dt,
+        _ => return Ok(None),
+    };
+    if matches!(
+        dt,
+        synop_dtype::ScalarDType::Bool
+            | synop_dtype::ScalarDType::U8
+            | synop_dtype::ScalarDType::I8
+            | synop_dtype::ScalarDType::U16
+            | synop_dtype::ScalarDType::I16
+            | synop_dtype::ScalarDType::U32
+            | synop_dtype::ScalarDType::I32
+            | synop_dtype::ScalarDType::U64
+            | synop_dtype::ScalarDType::I64
+            | synop_dtype::ScalarDType::U128
+            | synop_dtype::ScalarDType::I128
+            | synop_dtype::ScalarDType::QInt8
+            | synop_dtype::ScalarDType::QUInt8
+            | synop_dtype::ScalarDType::QInt32
+    ) {
+        return Ok(None);
+    }
+    let contig = t.as_contiguous(ctx)?;
+    let fault = DenseTensor::from_u32_slice(ctx, &[2], &[0u32, 0u32])?;
+    let kern = compile_cuda_fn(ctx, "synop_check_finite_dense")?;
+    let bufs: [&dyn DeviceBuffer; 2] = [contig.buffer(), fault.buffer()];
+    let scalars = [
+        n as u64,
+        dt as u8 as u64,
+        if allow_neg_inf { 1u64 } else { 0u64 },
+    ];
+    let grid = n.div_ceil(256) as u32;
+    let args = KernelArgs::new(LaunchGrid::new_1d(grid, 256), &bufs, &scalars);
+    ctx.device()
+        .launch(ctx.stream().as_ref(), kern.as_ref(), &args, &ctx.exec_ctx())?;
+    let res = fault.to_u32_vec(ctx)?;
+    let err = match res[0] {
+        1 => Some((res[1] as usize, synop_dtype::NonFiniteError::Nan)),
+        2 => Some((res[1] as usize, synop_dtype::NonFiniteError::PosInfinity)),
+        3 => Some((res[1] as usize, synop_dtype::NonFiniteError::NegInfinity)),
+        _ => None,
+    };
+    Ok(err)
+}

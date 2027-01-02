@@ -94,48 +94,22 @@ impl<M: NumericState> TypedTensor<M> {
     }
 }
 
-/// Validates that a host-accessible tensor has no `NaN` and no `+Inf` (`-Inf` is permitted).
+/// Validates that a tensor of ANY `ScalarDType` has no `NaN` and no `+Inf` (`-Inf` is permitted).
 fn validate_mask_safe_dense(
     ctx: &ComputeContext,
     t: &DenseTensor,
     op: &'static str,
 ) -> ComputeResult<()> {
-    if let Ok(slice) = t.as_host_f32() {
-        for (idx, &v) in slice.iter().enumerate() {
-            if v.is_nan() {
-                ctx.numeric_status().record(0, NonFiniteError::Nan);
-                return Err(ComputeError::NonFinite {
-                    op,
-                    index: idx,
-                    kind: NonFiniteError::Nan,
-                });
-            }
-            if v.is_infinite() && v.is_sign_positive() {
-                ctx.numeric_status().record(0, NonFiniteError::PosInfinity);
-                return Err(ComputeError::NonFinite {
-                    op,
-                    index: idx,
-                    kind: NonFiniteError::PosInfinity,
-                });
-            }
-        }
-    }
-    Ok(())
+    t.assert_mask_safe_on_ctx(ctx, op)
 }
 
-/// Validates that a host-accessible tensor is strictly finite (`!NaN && !+Inf && !-Inf`).
+/// Validates that a tensor of ANY `ScalarDType` / `StorageFormat` is strictly finite (`!NaN && !±Inf`).
 fn validate_finite_dense(
     ctx: &ComputeContext,
     t: &DenseTensor,
     op: &'static str,
 ) -> ComputeResult<()> {
-    if let Err(err) = t.assert_finite(op) {
-        if let ComputeError::NonFinite { kind, .. } = err {
-            ctx.numeric_status().record(0, kind);
-        }
-        return Err(err);
-    }
-    Ok(())
+    t.assert_finite_on_ctx(ctx, op)
 }
 
 impl TypedTensor<Unverified> {

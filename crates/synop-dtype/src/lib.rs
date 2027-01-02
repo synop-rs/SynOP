@@ -41,8 +41,12 @@ pub use fast_convert::{
     i8_slice_to_f32_sym,
 };
 pub use finite::{
-    validate_slice_f32, validate_slice_f64, DomainScalarError, FiniteF32, FiniteF64, LogProbF32,
-    NonFiniteError, NonNegativeF32, PositiveF32, UnitIntervalF32,
+    validate_dense_bytes, validate_mask_safe_dense_bytes, validate_slice_f32, validate_slice_f64,
+    validate_storage_bytes, DomainScalarError, FiniteBF16, FiniteComplex, FiniteComplex128,
+    FiniteComplex64, FiniteF16, FiniteF32, FiniteF64, FiniteF8E3M4, FiniteF8E4M3,
+    FiniteF8E4M3B11FNUZ, FiniteF8E4M3FN, FiniteF8E4M3FNUZ, FiniteF8E5M2, FiniteF8E5M2FNUZ,
+    FiniteF8E5M3FNU, FiniteF8E8M0FNU, FiniteScalar, FiniteTF32, LogProbF32, NonFiniteError,
+    NonNegativeF32, PositiveF32, UnitIntervalF32,
 };
 pub use format::{
     AccumulationPolicyTable, CastKind, CompactFloatSpec, CustomQuantId, DTypeCategory,
